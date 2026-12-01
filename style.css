@@ -240,3 +240,19 @@ input[type="date"],input[type="time"]{-webkit-appearance:none;appearance:none;mi
 @media (max-width:430px){.row-date{grid-template-columns:minmax(0,1fr)}}
 .repbox .row{grid-template-columns:minmax(0,1fr)}
 @media (max-width:374px){.wdays{gap:4px}.wdays button{width:30px;height:30px;font-size:.82rem}}
+
+/* lista do dia: horário à esquerda */
+.ev .when{flex:none;width:52px;display:flex;flex-direction:column;line-height:1.2;font-variant-numeric:tabular-nums;padding-top:1px}
+.ev .when b{font-size:.9rem;font-weight:600;color:var(--ink)}
+.ev .when b.small{font-size:.78rem}
+.ev .when span{font-size:.75rem;color:var(--muted)}
+/* deslizar para apagar */
+.swipe{position:relative;width:100%;border-radius:8px;overflow:hidden;transition:opacity .18s}
+.swipe .ev{position:relative;z-index:1;touch-action:pan-y;-webkit-user-select:none;user-select:none}
+.swipe-del{position:absolute;inset:0;border:0;border-radius:8px;background:#D63A30;color:#fff;font-weight:600;font-size:.92rem;display:flex;align-items:center;justify-content:flex-end;padding-right:22px}
+.swipe.gone{opacity:0}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom,0px) + 86px);z-index:30;display:flex;align-items:center;gap:14px;max-width:calc(100% - 32px);
+  background:var(--ink);color:var(--surface);padding:11px 14px 11px 16px;border-radius:12px;box-shadow:0 6px 18px rgb(0 0 0 / .25);font-size:.9rem}
+.toast span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.toast button{border:0;background:none;color:var(--surface);font-weight:700;text-decoration:underline;flex:none;padding:4px}
+.hint{margin:0;font-size:.8rem;color:var(--muted)}

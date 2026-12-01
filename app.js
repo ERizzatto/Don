@@ -44,7 +44,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v16";
+const APP_VERSION = "v17";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -175,7 +175,7 @@ async function loadAll() {
     else notice("");
     if (!m.error) S.members = m.data;
     if (!c.error) S.invite = c.data?.invite_code || null;
-    if (!e.error) S.events = e.data.map(norm);
+    if (!e.error) S.events = e.data.map(norm).filter((x) => !pendingDel.has(x.id));
     render();
   })().finally(() => { loading = null; });
   return loading;
@@ -218,11 +218,16 @@ const theirs = () => { const p = partner(); return p ? S.events.filter((e) => !e
 const juntos = () => S.events.filter((e) => e.together);
 const onDate = (list, date) => list.filter((e) => e.date === date);
 const busy = (list, date, t) => onDate(list, date).some((e) => e.turnos.includes(t));
+// ordem cronológica: horário de início; sem horário, pelo início do turno; "dia todo" primeiro; sem nada, por último
+const TURNO_START = { m: 360, t: 720, n: 1080 };
+function startKey(e) {
+  if (e.start) { const [h, m] = e.start.split(":").map(Number); return h * 60 + m; }
+  if (e.turnos.length === 3) return -1;
+  const ks = e.turnos.map((k) => TURNO_START[k]);
+  return ks.length ? Math.min(...ks) : 1e4;
+}
 function sortEv(a, b) {
-  const sa = a.start || "99", sb = b.start || "99";
-  if (sa !== sb) return sa < sb ? -1 : 1;
-  const ti = (e) => { const i = TURNOS.findIndex(([k]) => e.turnos.includes(k)); return i < 0 ? 9 : i; };
-  return ti(a) - ti(b);
+  return startKey(a) - startKey(b) || (a.end || "").localeCompare(b.end || "") || a.title.localeCompare(b.title, "pt-BR");
 }
 
 /* ================= desenho ================= */
@@ -248,6 +253,10 @@ function render() {
   if (S.period === "month") renderGrid();
   if (S.period === "week") renderWeek();
   if (S.period !== "week") renderPanel();
+  // dica do gesto, até a primeira vez que for usado
+  let seen = "1"; try { seen = localStorage.getItem("don.swipeHint"); } catch {}
+  const host = S.period === "week" ? $("week") : $("panel");
+  if (!seen && host.querySelector(".swipe")) host.append(el("p", "hint", "Dica: deslize um compromisso para a esquerda para apagar."));
 }
 
 /* ---------- períodos: dia, semana, mês ---------- */
@@ -397,19 +406,110 @@ function evButton(e) {
   const editable = e.together || e.owner === S.me;
   const b = el(editable ? "button" : "div", "ev" + (editable ? "" : " ro"));
   if (editable) { b.type = "button"; b.onclick = () => openForm(e); }
+  // coluna do horário, à esquerda
+  const when = el("div", "when");
+  if (e.start) { when.append(el("b", "", e.start)); if (e.end) when.append(el("span", "", e.end)); }
+  else if (e.turnos.length === 3) when.append(el("b", "small", "Dia todo"));
+  else if (e.turnos.length) when.append(el("b", "small", TLABEL[e.turnos[0]]));
+  else when.append(el("b", "small", "—"));
   const dot = el("span", "dot");
   dot.style.background = cssColor(colorKey(e));
   const body = el("div"); body.style.minWidth = "0";
   body.append(el("div", "t", e.title));
   const meta = [];
-  if (e.start) meta.push(e.start + (e.end ? "–" + e.end : ""));
-  if (e.turnos.length === 3) meta.push("Dia todo"); else if (e.turnos.length) meta.push(e.turnos.map((t) => TLABEL[t]).join(" + "));
+  if (e.turnos.length && e.turnos.length < 3 && (e.start || e.turnos.length > 1)) meta.push(e.turnos.map((t) => TLABEL[t]).join(" + "));
   if (e.together) meta.push("Juntos"); else if (S.view === "shared") meta.push(nameOf(e.owner));
   if (e.series) meta.push("↻ repete");
-  body.append(el("div", "m", meta.join(" · ")));
+  if (meta.length) body.append(el("div", "m", meta.join(" · ")));
   if (e.notes) body.append(el("div", "m", e.notes));
-  b.append(dot, body);
-  return b;
+  b.append(when, dot, body);
+  return editable ? makeSwipe(b, e) : b;
+}
+
+/* ---------- deslizar para apagar (com "Desfazer") ---------- */
+let openRow = null;
+function makeSwipe(row, e) {
+  const wrap = el("div", "swipe");
+  const del = el("button", "swipe-del", "Apagar"); del.type = "button";
+  wrap.append(del, row);
+  const W = 92;
+  let x0 = 0, y0 = 0, dx = 0, base = 0, drag = false, axis = null, moved = false;
+  const set = (x, anim) => { row.style.transition = anim ? "transform .2s ease" : "none"; row.style.transform = x ? `translateX(${x}px)` : ""; };
+  const close = () => { set(0, true); base = 0; if (openRow && openRow.wrap === wrap) openRow = null; };
+  const remove = () => {
+    set(-wrap.clientWidth, true); wrap.classList.add("gone");
+    try { localStorage.setItem("don.swipeHint", "1"); } catch {}
+    setTimeout(() => softDelete(e), 180);
+  };
+  row.addEventListener("pointerdown", (ev) => {
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    x0 = ev.clientX; y0 = ev.clientY; dx = base; drag = true; axis = null; moved = false;
+    if (openRow && openRow.wrap !== wrap) openRow.close();
+  });
+  row.addEventListener("pointermove", (ev) => {
+    if (!drag) return;
+    const mx = ev.clientX - x0, my = ev.clientY - y0;
+    if (!axis) {
+      if (Math.abs(mx) < 8 && Math.abs(my) < 8) return;
+      axis = Math.abs(mx) > Math.abs(my) ? "x" : "y";
+      if (axis === "x") { try { row.setPointerCapture(ev.pointerId); } catch {} }
+    }
+    if (axis !== "x") return;
+    moved = true;
+    dx = Math.max(-wrap.clientWidth, Math.min(0, base + mx));
+    set(dx, false);
+  });
+  const end = () => {
+    if (!drag) return; drag = false;
+    if (axis !== "x") return;
+    if (dx < -wrap.clientWidth * 0.55) remove();
+    else if (dx < -W / 2) { set(-W, true); base = -W; openRow = { wrap, close }; }
+    else close();
+  };
+  row.addEventListener("pointerup", end);
+  row.addEventListener("pointercancel", end);
+  // depois de arrastar, o toque não abre o formulário; com o botão aberto, um toque fecha
+  row.addEventListener("click", (ev) => {
+    if (moved || base) { ev.preventDefault(); ev.stopImmediatePropagation(); if (!moved) close(); moved = false; }
+  }, true);
+  del.onclick = remove;
+  return wrap;
+}
+
+const pendingDel = new Map(); // id -> { ev, timer }
+function softDelete(e) {
+  S.events = S.events.filter((x) => x.id !== e.id);
+  pendingDel.set(e.id, { ev: e, timer: setTimeout(() => commitDelete(e.id), 5000) });
+  openRow = null;
+  render();
+  showToast("Apagado: " + e.title + (e.series ? " (só este dia)" : ""), "Desfazer", () => {
+    const p = pendingDel.get(e.id);
+    if (!p) return;
+    clearTimeout(p.timer); pendingDel.delete(e.id);
+    S.events.push(p.ev); render();
+  });
+}
+async function commitDelete(id) {
+  const p = pendingDel.get(id);
+  if (!p) return;
+  clearTimeout(p.timer); pendingDel.delete(id);
+  const { error } = await S.sb.from("events").delete().eq("id", id);
+  if (error) { S.events.push(p.ev); render(); showToast(dbError(error)); }
+}
+function flushDeletes() { for (const id of [...pendingDel.keys()]) commitDelete(id); }
+document.addEventListener("visibilitychange", () => { if (document.hidden) flushDeletes(); });
+window.addEventListener("pagehide", flushDeletes);
+
+let toastTimer = null;
+function showToast(text, actLabel, onAct) {
+  const t = $("toast");
+  $("toast-msg").textContent = text;
+  const a = $("toast-act");
+  a.hidden = !actLabel; a.textContent = actLabel || "";
+  a.onclick = () => { t.hidden = true; clearTimeout(toastTimer); onAct && onAct(); };
+  t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
 }
 
 function renderPanel() {
@@ -908,7 +1008,7 @@ $("p-week").onclick = () => setPeriod("week");
 $("p-month").onclick = () => setPeriod("month");
 // deslizar o dedo para o lado troca de dia/semana/mês
 let touch0 = null;
-$("main").addEventListener("touchstart", (e) => { const t = e.touches[0]; touch0 = { x: t.clientX, y: t.clientY }; }, { passive: true });
+$("main").addEventListener("touchstart", (e) => { if (e.target.closest(".swipe")) { touch0 = null; return; } const t = e.touches[0]; touch0 = { x: t.clientX, y: t.clientY }; }, { passive: true });
 $("main").addEventListener("touchend", (e) => {
   if (!touch0) return;
   const t = e.changedTouches[0], dx = t.clientX - touch0.x, dy = t.clientY - touch0.y;
