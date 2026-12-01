@@ -1,6 +1,6 @@
 // Service worker: guarda os arquivos do app para abrir rápido e funcionar como app instalado.
 // Os dados (Supabase) nunca passam pelo cache.
-const VERSION = "v11";
+const VERSION = "v12";
 const SHELL = [
   "./", "./index.html", "./style.css", "./app.js", "./config.js",
   "./vendor/supabase.js", "./manifest.webmanifest",
@@ -24,7 +24,8 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== self.location.origin) return;
   e.respondWith(
-    fetch(e.request)
+    // "no-cache": sempre confere com o servidor se há versão nova (sem esperar o cache de 10 min do GitHub)
+    fetch(e.request.url, { cache: "no-cache", credentials: "same-origin" })
       .then((res) => {
         if (res.ok) { const copy = res.clone(); caches.open(VERSION).then((c) => c.put(e.request, copy)); }
         return res;

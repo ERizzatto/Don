@@ -44,7 +44,19 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+const APP_VERSION = "v12";
+// Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
+if ("serviceWorker" in navigator) {
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch(() => {});
+  let reloaded = false;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!hadController || reloaded) return;
+    reloaded = true; location.reload();
+  });
+}
 
 S.sb.auth.onAuthStateChange((_ev, session) => {
   const uid = session?.user?.id || null;
@@ -780,7 +792,7 @@ function openSettings() {
   $("s-nick").value = meMember()?.nickname || "";
   $("s-invite").hidden = !S.invite;
   $("s-code").textContent = S.invite || "";
-  $("s-email").textContent = S.email ? "Conectado como " + S.email : "";
+  $("s-email").textContent = (S.email ? "Conectado como " + S.email + " · " : "") + "Don " + APP_VERSION;
   const me = meMember() || {};
   const rm = me.remind_minutes === undefined ? 60 : me.remind_minutes;
   $("n-remind").value = rm == null ? "" : String(rm);
