@@ -42,6 +42,17 @@ create index if not exists events_couple_date on public.events (couple_id, date)
 
 -- Atualizações para quem já rodou uma versão anterior deste arquivo
 alter table public.events add column if not exists color text;
+alter table public.events add column if not exists updated_by uuid references auth.users(id) on delete set null;
+
+-- compromissos que se repetem compartilham o mesmo series_id (para editar/apagar a série)
+alter table public.events add column if not exists series_id uuid;
+create index if not exists events_series on public.events (series_id) where series_id is not null;
+
+-- regra de repetição da série (para poder alterá-la depois), ex.: {"mode":"weekly","wdays":[1,3],"end":"date","until":"2027-03-01"}
+alter table public.events add column if not exists repeat_rule jsonb;
+do $$ begin
+  alter table public.events add constraint events_repeat_rule_size check (repeat_rule is null or pg_column_size(repeat_rule) < 600);
+exception when duplicate_object then null; end $$;
 do $$ begin
   alter table public.events add constraint events_color_check
     check (color in ('azul','rosa','mel','verde','roxo','laranja','vermelho','turquesa','marrom'));
@@ -88,7 +99,7 @@ create policy members_update_self on public.members for update to authenticated
 
 -- events
 grant select, insert, delete on public.events to authenticated;
-grant update (together, title, date, turnos, start_time, end_time, notes, color) on public.events to authenticated;
+grant update (together, title, date, turnos, start_time, end_time, notes, color, series_id, repeat_rule) on public.events to authenticated;
 
 drop policy if exists events_read on public.events;
 create policy events_read on public.events for select to authenticated
@@ -106,13 +117,6 @@ create policy events_update on public.events for update to authenticated
 drop policy if exists events_delete on public.events;
 create policy events_delete on public.events for delete to authenticated
   using (couple_id = public.my_couple() and (owner_id = auth.uid() or together));
-
--- updated_at automático
-alter table public.events add column if not exists updated_by uuid references auth.users(id) on delete set null;
-
--- compromissos que se repetem compartilham o mesmo series_id (para editar/apagar a série)
-alter table public.events add column if not exists series_id uuid;
-create index if not exists events_series on public.events (series_id) where series_id is not null;
 
 -- updated_at e "quem mexeu por último" são preenchidos pelo banco, nunca pelo app
 create or replace function public.touch_updated_at()

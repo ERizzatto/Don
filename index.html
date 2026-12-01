@@ -150,7 +150,7 @@
         <label class="f" id="f-untilbox">Até<input id="f-until" type="date"></label>
         <label class="f" id="f-countbox" hidden>Quantas vezes<input id="f-count" type="number" min="1" max="200" value="10" inputmode="numeric"></label>
       </div>
-      <p class="repsum" id="f-repsum"></p>
+      <p class="repsum" id="f-repsum" hidden></p>
     </div>
     <div class="f">Turno
       <div class="turnos" id="f-turnos">
@@ -176,6 +176,7 @@
         <button type="button" data-s="next" aria-pressed="false">Este e os próximos</button>
         <button type="button" data-s="all" aria-pressed="false">Todos</button>
       </div>
+      <p class="muted small" id="f-scopenote" hidden>Mudar a repetição vale para “este e os próximos” ou para “todos”.</p>
     </div>
     <div class="msg" id="f-err" hidden></div>
     <div class="actions">
@@ -186,6 +187,17 @@
       </div>
     </div>
   </form>
+</div>
+
+<!-- Apagar compromisso que se repete -->
+<div class="sheet" id="delsheet" hidden>
+  <div class="box">
+    <h3>Este compromisso se repete</h3>
+    <p class="muted" id="ds-sub"></p>
+    <button type="button" class="btn wide danger" id="ds-one">Apagar só este dia</button>
+    <button type="button" class="btn wide danger" id="ds-next">Apagar este e os próximos</button>
+    <button type="button" class="btn wide" id="ds-cancel">Cancelar</button>
+  </div>
 </div>
 
 <!-- Ajustes -->

@@ -256,3 +256,13 @@ input[type="date"],input[type="time"]{-webkit-appearance:none;appearance:none;mi
 .toast span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .toast button{border:0;background:none;color:var(--surface);font-weight:700;text-decoration:underline;flex:none;padding:4px}
 .hint{margin:0;font-size:.8rem;color:var(--muted)}
+
+/* convite na aba da outra pessoa */
+.invite-card{display:flex;flex-direction:column;gap:10px;padding:16px;border-radius:12px;background:var(--accent-soft)}
+.invite-card h4{margin:0;font-family:var(--display);font-size:1.05rem}
+.invite-card .code{font-family:ui-monospace,Menlo,monospace;font-size:1.4rem;letter-spacing:.12em;font-weight:700;user-select:all;-webkit-user-select:all}
+.invite-card .btn{align-self:flex-start}
+.week .invite-card{grid-column:1/-1}
+/* botões de apagar série */
+.btn.danger{background:#D63A30;border-color:#D63A30;color:#fff;font-weight:600}
+#f-scope button:disabled{opacity:.4}

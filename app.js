@@ -44,7 +44,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v17";
+const APP_VERSION = "v18";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -160,6 +160,7 @@ function norm(r) {
     turnos: r.turnos || [], start: (r.start_time || "").slice(0, 5), end: (r.end_time || "").slice(0, 5), notes: r.notes || "",
     color: r.color || null,
     series: r.series_id || null,
+    rule: r.repeat_rule || null,
   };
 }
 let loading = null;
@@ -233,14 +234,13 @@ function sortEv(a, b) {
 /* ================= desenho ================= */
 function render() {
   const p = partner();
-  if (S.view === "partner" && !p) S.view = "mine";
   $("v-mine").setAttribute("aria-pressed", S.view === "mine");
   $("v-partner").setAttribute("aria-pressed", S.view === "partner");
   $("v-shared").setAttribute("aria-pressed", S.view === "shared");
-  $("v-partner").textContent = p ? nameOf(p.user_id) : "Dela";
-  $("v-partner").hidden = !p;
+  $("v-partner").textContent = p ? nameOf(p.user_id) : "Convidar";
   $("fab").hidden = S.view === "partner";
-  const k = S.view === "mine" ? slotOf(S.me) : S.view === "partner" ? p.color : "j";
+  const otherSlot = p ? p.color : (slotOf(S.me) === "a" ? "b" : "a");
+  const k = S.view === "mine" ? slotOf(S.me) : S.view === "partner" ? otherSlot : "j";
   const rs = document.documentElement.style;
   rs.setProperty("--accent", `var(--${k})`); rs.setProperty("--accent-soft", `var(--${k}-soft)`); rs.setProperty("--on-accent", `var(--on-${k})`);
   for (const [id, p2] of [["p-day", "day"], ["p-week", "week"], ["p-month", "month"]]) $(id).setAttribute("aria-pressed", S.period === p2);
@@ -302,8 +302,28 @@ function busyLine(ds) {
   return { who, free };
 }
 
+// cartão de convite: aparece na aba da outra pessoa enquanto ela não entrou
+function inviteCard() {
+  const box = el("div", "invite-card");
+  box.append(el("h4", "", "A outra pessoa ainda não entrou no Don"));
+  box.append(el("p", "muted", "Quando ela entrar, os compromissos dela aparecem aqui, só para ver. Mande este código para ela:"));
+  if (S.invite) {
+    const code = el("div", "code", S.invite);
+    const b = el("button", "btn", "Copiar código"); b.type = "button";
+    b.onclick = async () => {
+      try { await navigator.clipboard.writeText(S.invite); b.textContent = "Copiado ✓"; }
+      catch { const r = document.createRange(); r.selectNodeContents(code); const sel = getSelection(); sel.removeAllRanges(); sel.addRange(r); b.textContent = "Selecionado: copie"; }
+      setTimeout(() => (b.textContent = "Copiar código"), 2000);
+    };
+    box.append(code, b);
+  }
+  box.append(el("p", "muted small", "No iPhone dela: abrir erizzatto.github.io/Don no Safari → Compartilhar → Adicionar à Tela de Início → Criar conta → “Recebi um código”."));
+  return box;
+}
+
 function renderWeek() {
   const W = $("week"); W.replaceChildren();
+  if (S.view === "partner" && !partner()) { W.append(inviteCard()); return; }
   const a = weekStart(S.sel), todayS = ymd(new Date());
   for (let i = 0; i < 7; i++) {
     const d = addDays(a, i), ds = ymd(d);
@@ -437,9 +457,11 @@ function makeSwipe(row, e) {
   const set = (x, anim) => { row.style.transition = anim ? "transform .2s ease" : "none"; row.style.transform = x ? `translateX(${x}px)` : ""; };
   const close = () => { set(0, true); base = 0; if (openRow && openRow.wrap === wrap) openRow = null; };
   const remove = () => {
-    set(-wrap.clientWidth, true); wrap.classList.add("gone");
     try { localStorage.setItem("don.swipeHint", "1"); } catch {}
-    setTimeout(() => softDelete(e), 180);
+    const next = e.series ? S.events.filter((x) => x.series === e.series && x.date > e.date && (x.owner === S.me || x.together)) : [];
+    if (next.length) { close(); askSeriesDelete(e, next); return; }
+    set(-wrap.clientWidth, true); wrap.classList.add("gone");
+    setTimeout(() => softDelete([e]), 180);
   };
   row.addEventListener("pointerdown", (ev) => {
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
@@ -476,27 +498,60 @@ function makeSwipe(row, e) {
   return wrap;
 }
 
-const pendingDel = new Map(); // id -> { ev, timer }
-function softDelete(e) {
-  S.events = S.events.filter((x) => x.id !== e.id);
-  pendingDel.set(e.id, { ev: e, timer: setTimeout(() => commitDelete(e.id), 5000) });
+// pergunta, para compromisso que se repete
+// botão que responde ao soltar o dedo (o primeiro toque logo após um gesto às vezes não vira "clique")
+function onTap(btn, fn) {
+  let busy = false;
+  const run = (ev) => { if (busy) return; busy = true; ev.preventDefault(); fn(); setTimeout(() => (busy = false), 400); };
+  btn.onclick = run;
+  btn.onpointerup = (ev) => {
+    if (ev.pointerType === "mouse") return;
+    run(ev);
+    // o navegador ainda manda um "clique" logo depois; como a janela já fechou, ele cairia no que estiver por baixo
+    const swallow = (e) => { e.stopPropagation(); e.preventDefault(); };
+    document.addEventListener("click", swallow, true);
+    setTimeout(() => document.removeEventListener("click", swallow, true), 450);
+  };
+}
+function askSeriesDelete(e, next) {
+  $("ds-sub").textContent = `${e.title} · ${shortDate(e.date)}`;
+  $("ds-next").textContent = `Apagar este e os próximos (${next.length + 1})`;
+  onTap($("ds-one"), () => { $("delsheet").hidden = true; softDelete([e], " (só este dia)"); });
+  onTap($("ds-next"), () => { $("delsheet").hidden = true; softDelete([e, ...next], ` e os próximos (${next.length + 1})`); });
+  onTap($("ds-cancel"), () => { $("delsheet").hidden = true; });
+  $("delsheet").hidden = false;
+}
+
+// apaga na tela na hora; no banco só depois de 5 s (dá para desfazer)
+const pendingDel = new Map(); // id -> lote
+let batchSeq = 0;
+const batches = new Map();    // lote -> { evs, timer }
+function softDelete(list, suffix = "") {
+  const ids = new Set(list.map((x) => x.id));
+  S.events = S.events.filter((x) => !ids.has(x.id));
+  const b = ++batchSeq;
+  batches.set(b, { evs: list, timer: setTimeout(() => commitDelete(b), 5000) });
+  for (const id of ids) pendingDel.set(id, b);
   openRow = null;
   render();
-  showToast("Apagado: " + e.title + (e.series ? " (só este dia)" : ""), "Desfazer", () => {
-    const p = pendingDel.get(e.id);
+  showToast("Apagado: " + list[0].title + suffix, "Desfazer", () => {
+    const p = batches.get(b);
     if (!p) return;
-    clearTimeout(p.timer); pendingDel.delete(e.id);
-    S.events.push(p.ev); render();
+    clearTimeout(p.timer); batches.delete(b);
+    for (const x of p.evs) pendingDel.delete(x.id);
+    S.events.push(...p.evs); render();
   });
 }
-async function commitDelete(id) {
-  const p = pendingDel.get(id);
+async function commitDelete(b) {
+  const p = batches.get(b);
   if (!p) return;
-  clearTimeout(p.timer); pendingDel.delete(id);
-  const { error } = await S.sb.from("events").delete().eq("id", id);
-  if (error) { S.events.push(p.ev); render(); showToast(dbError(error)); }
+  clearTimeout(p.timer); batches.delete(b);
+  const ids = p.evs.map((x) => x.id);
+  for (const id of ids) pendingDel.delete(id);
+  const { error } = await S.sb.from("events").delete().in("id", ids);
+  if (error) { S.events.push(...p.evs); render(); showToast(dbError(error)); }
 }
-function flushDeletes() { for (const id of [...pendingDel.keys()]) commitDelete(id); }
+function flushDeletes() { for (const b of [...batches.keys()]) commitDelete(b); }
 document.addEventListener("visibilitychange", () => { if (document.hidden) flushDeletes(); });
 window.addEventListener("pagehide", flushDeletes);
 
@@ -506,7 +561,7 @@ function showToast(text, actLabel, onAct) {
   $("toast-msg").textContent = text;
   const a = $("toast-act");
   a.hidden = !actLabel; a.textContent = actLabel || "";
-  a.onclick = () => { t.hidden = true; clearTimeout(toastTimer); onAct && onAct(); };
+  onTap(a, () => { t.hidden = true; clearTimeout(toastTimer); onAct && onAct(); });
   t.hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { t.hidden = true; }, 5000);
@@ -516,6 +571,7 @@ function renderPanel() {
   const P = $("panel"); P.replaceChildren();
   if (S.period !== "day") P.append(el("h3", "", cap(parse(S.sel).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }))));
   const J = onDate(juntos(), S.sel);
+  if (S.view === "partner" && !partner()) { P.append(inviteCard()); return; }
   if (S.view !== "shared") {
     const isMine = S.view === "mine";
     P.append(el("div", "sub", isMine ? "Seus compromissos" : "Compromissos de " + nameOf(partner().user_id) + " · só para ver"));
@@ -650,7 +706,8 @@ function formCandidates() {
   const date = $("f-date").value;
   if (!date) return [];
   const base = { turnos: TURNOS.map(([k]) => k).filter((k) => fTurnos.has(k)), start: $("f-start").value || "", end: $("f-end").value || "" };
-  return occurrences().map((d) => ({ ...base, date: d }));
+  const dates = S.editing && !ruleChanged() ? [date] : occurrences(regenStart());
+  return dates.map((d) => ({ ...base, date: d }));
 }
 function findConflicts() {
   const together = $("f-j").checked;
@@ -705,11 +762,11 @@ const shortDate = (s) => parse(s).toLocaleDateString("pt-BR", { day: "2-digit", 
 let fWdays = new Set(), fWdaysTouched = false, fScope = "one";
 
 // datas que serão criadas, conforme "Repetir" e "Termina"
-function occurrences() {
-  const start = $("f-date").value;
+function occurrences(startOverride) {
+  const start = startOverride || $("f-date").value;
   if (!start) return [];
   const mode = $("f-rep").value;
-  if (S.editing || mode === "none") return [start];
+  if (mode === "none") return [start];
   const s = parse(start);
   const byCount = $("f-endmode").value === "count";
   const count = Math.min(MAX_OCC, Math.max(1, Math.floor(Number($("f-count").value)) || 1));
@@ -735,24 +792,81 @@ function occurrences() {
   }
   return out;
 }
+// regra atual do formulário (null = não repete)
+function currentRule() {
+  const mode = $("f-rep").value;
+  if (mode === "none") return null;
+  const r = { mode, end: $("f-endmode").value };
+  if (mode === "weekly") r.wdays = [...fWdays].sort();
+  if (r.end === "count") r.count = Math.min(MAX_OCC, Math.max(1, Math.floor(Number($("f-count").value)) || 1));
+  else r.until = $("f-until").value;
+  return r;
+}
+const ruleKey = (r) => JSON.stringify(r || null);
+let origRule = "null";
+const seriesOf = (e) => (e && e.series ? S.events.filter((x) => x.series === e.series).sort((a, b) => a.date.localeCompare(b.date)) : []);
+// séries antigas (sem regra salva): deduz a regra pelas datas
+function inferRule(list) {
+  if (list.length < 2) return null;
+  const ds = list.map((x) => parse(x.date));
+  const diffs = ds.slice(1).map((d, i) => Math.round((d - ds[i]) / 864e5));
+  const last = list[list.length - 1].date;
+  if (diffs.every((x) => x === 1)) return { mode: "daily", end: "date", until: last };
+  if (diffs.every((x) => x === 14)) return { mode: "biweekly", end: "date", until: last };
+  const monthly = ds.slice(1).every((d, i) => (d.getFullYear() * 12 + d.getMonth()) - (ds[i].getFullYear() * 12 + ds[i].getMonth()) === 1);
+  if (monthly) return { mode: "monthly", end: "date", until: last };
+  return { mode: "weekly", wdays: [...new Set(ds.map((d) => d.getDay()))].sort(), end: "date", until: last };
+}
+function applyRuleToForm(r, startDate) {
+  $("f-rep").value = r ? r.mode : "none";
+  $("f-endmode").value = r && r.end === "count" ? "count" : "date";
+  $("f-count").value = String(r && r.count ? r.count : 10);
+  $("f-until").value = r && r.until ? r.until : ymd(addMonths(parse(startDate), 3));
+  fWdays = new Set(r && r.wdays ? r.wdays : [parse(startDate).getDay()]);
+  fWdaysTouched = !!(r && r.wdays);
+  syncWdays();
+}
+const ruleChanged = () => !!S.editing && ruleKey(currentRule()) !== origRule;
+
 function syncWdays() {
   document.querySelectorAll("#f-wdays button").forEach((b) => b.setAttribute("aria-pressed", fWdays.has(Number(b.dataset.d))));
 }
 function updateRepUI() {
-  const mode = $("f-rep").value, editing = !!S.editing;
-  $("f-replabel").hidden = editing;
-  $("f-repbox").hidden = editing || mode === "none";
+  const mode = $("f-rep").value, e0 = S.editing;
+  const canEditRule = !e0 || e0.owner === S.me || e0.together;
+  $("f-replabel").hidden = !canEditRule;
+  $("f-repbox").hidden = !canEditRule || mode === "none";
   $("f-wdbox").hidden = mode !== "weekly";
   const byCount = $("f-endmode").value === "count";
   $("f-untilbox").hidden = byCount;
   $("f-countbox").hidden = !byCount;
-  if (!editing && mode !== "none") {
-    const occ = occurrences();
-    $("f-repsum").textContent = !occ.length ? "Nenhuma data nesse intervalo. Ajuste o fim ou os dias."
-      : occ.length === 1 ? "Vai criar 1 compromisso, em " + shortDate(occ[0]) + "."
-      : `Vai criar ${occ.length} compromissos, de ${shortDate(occ[0])} a ${shortDate(occ[occ.length - 1])}` + (occ.length >= MAX_OCC ? " (máximo de 200 de uma vez)." : ".");
+  const changed = ruleChanged();
+  // mudar a repetição de uma série não vale para "só este"
+  const oneBtn = document.querySelector('#f-scope [data-s="one"]');
+  oneBtn.disabled = changed;
+  if (changed && fScope === "one") setScope("next");
+  $("f-scopenote").hidden = !(changed && e0 && e0.series);
+  let sum = "";
+  if (mode !== "none" && (!e0 || changed)) {
+    const occ = occurrences(regenStart());
+    const range = occ.length ? `, de ${shortDate(occ[0])} a ${shortDate(occ[occ.length - 1])}` : "";
+    const verb = e0 && e0.series ? "Vai refazer com " : e0 ? "Vai repetir: " : "Vai criar ";
+    sum = !occ.length ? "Nenhuma data nesse intervalo. Ajuste o fim ou os dias."
+      : verb + (occ.length === 1 ? "1 compromisso" : `${occ.length} compromissos`) + range + (occ.length >= MAX_OCC ? " (máximo de 200)." : ".");
+  } else if (e0 && e0.series && changed && mode === "none") {
+    sum = fScope === "all" ? "Vai deixar só este compromisso e apagar os outros da série." : "Vai apagar os próximos e deixar este sem repetir.";
   }
+  $("f-repsum").textContent = sum;
+  $("f-repsum").hidden = !sum;
   showConflicts();
+}
+// de que data a série (re)começa
+function regenStart() {
+  const date = $("f-date").value, e0 = S.editing;
+  if (!e0 || !e0.series || fScope !== "all") return date;
+  const first = seriesOf(e0)[0];
+  const shift = Math.round((parse(date) - parse(e0.date)) / 864e5);
+  return first ? ymd(addDays(parse(first.date), shift)) : date;
 }
 document.querySelectorAll("#f-wdays button").forEach((b) => (b.onclick = () => {
   const d = Number(b.dataset.d);
@@ -774,7 +888,7 @@ function setScope(sc) {
   document.querySelectorAll("#f-scope button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === sc));
   resetDel();
 }
-document.querySelectorAll("#f-scope button").forEach((b) => (b.onclick = () => setScope(b.dataset.s)));
+document.querySelectorAll("#f-scope button").forEach((b) => (b.onclick = () => { setScope(b.dataset.s); updateRepUI(); }));
 // quantos compromissos a ação atinge
 function scopeEvents(e) {
   if (!e.series || fScope === "one") return [e];
@@ -791,11 +905,9 @@ function openForm(e) {
   $("f-notes").value = e?.notes || "";
   $("f-j").checked = e ? e.together : S.view === "shared";
   $("f-j").disabled = !!e && e.owner !== S.me;   // só o dono pode tirar o "juntos"
-  $("f-rep").value = "none";
-  $("f-endmode").value = "date";
-  $("f-count").value = "10";
-  $("f-until").value = ymd(addMonths(parse($("f-date").value), 3));
-  fWdays = new Set([parse($("f-date").value).getDay()]); fWdaysTouched = false; syncWdays();
+  const rule0 = e ? (e.series ? (e.rule || inferRule(seriesOf(e))) : null) : null;
+  applyRuleToForm(rule0, $("f-date").value);
+  origRule = ruleKey(e ? currentRule() : null);
   $("f-scopebox").hidden = !(e && e.series);
   setScope("one");
   fTurnos = new Set(e?.turnos || []); syncTurnos();
@@ -807,10 +919,10 @@ function openForm(e) {
   msg("f-err", "");
   $("sheet").hidden = false;
 }
-function closeSheets() { $("sheet").hidden = true; $("settings").hidden = true; S.editing = null; }
+function closeSheets() { $("sheet").hidden = true; $("settings").hidden = true; $("delsheet").hidden = true; S.editing = null; }
 $("f-cancel").onclick = closeSheets;
 $("s-cancel").onclick = closeSheets;
-for (const id of ["sheet", "settings"]) $(id).addEventListener("click", (ev) => { if (ev.target === $(id)) closeSheets(); });
+for (const id of ["sheet", "settings", "delsheet"]) $(id).addEventListener("click", (ev) => { if (ev.target === $(id)) closeSheets(); });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeSheets(); });
 $("fab").onclick = () => openForm(null);
 
@@ -848,7 +960,10 @@ $("form").addEventListener("submit", async (ev) => {
   $("f-save").disabled = true;
   let res;
   const e0 = S.editing;
-  if (e0 && (!e0.series || fScope === "one")) {
+  const rule = currentRule();
+  if (e0 && ruleChanged()) {
+    res = await saveWithNewRule(e0, body, rule);
+  } else if (e0 && (!e0.series || fScope === "one")) {
     res = await S.sb.from("events").update(body).eq("id", e0.id).select("id");
     if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
   } else if (e0) {
@@ -869,8 +984,8 @@ $("form").addEventListener("submit", async (ev) => {
     const dates = occurrences();
     if (!dates.length) { $("f-save").disabled = false; return msg("f-err", "Nenhuma data para criar. Ajuste a repetição.", true); }
     const series_id = dates.length > 1 ? newId() : null;
-    // series_id só vai quando há repetição (assim, salvar um compromisso simples funciona mesmo em banco antigo)
-    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, ...(series_id ? { series_id } : {}) })));
+    // series_id e a regra só vão quando há repetição (assim, salvar um compromisso simples funciona mesmo em banco antigo)
+    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, ...(series_id ? { series_id, repeat_rule: rule } : {}) })));
   }
   $("f-save").disabled = false;
   if (res.error) return msg("f-err", dbError(res.error), true);
@@ -879,6 +994,27 @@ $("form").addEventListener("submit", async (ev) => {
   closeSheets();
   loadAll();
 });
+
+// mudou a repetição: cria as novas datas e depois remove as antigas (nessa ordem, para não perder nada se a internet cair)
+async function saveWithNewRule(e0, body, rule) {
+  const editable = (x) => x.owner === S.me || x.together;
+  const old = e0.series ? seriesOf(e0).filter((x) => editable(x) && (fScope === "all" || x.date >= e0.date)) : [e0];
+  const fields = { ...body }; delete fields.date;
+  if (!rule) {
+    // parar de repetir: este fica avulso, os outros saem
+    const r1 = await S.sb.from("events").update({ ...body, series_id: null, repeat_rule: null }).eq("id", e0.id).select("id");
+    if (r1.error) return r1;
+    const others = old.filter((x) => x.id !== e0.id).map((x) => x.id);
+    return others.length ? await S.sb.from("events").delete().in("id", others) : r1;
+  }
+  const dates = occurrences(regenStart());
+  if (!dates.length) return { error: { message: "Nenhuma data para criar. Ajuste a repetição." } };
+  const series_id = e0.series && fScope === "all" ? e0.series : newId();
+  const ins = await S.sb.from("events").insert(dates.map((d) => ({ ...fields, date: d, couple_id: S.couple, series_id, repeat_rule: rule })));
+  if (ins.error) return ins;
+  const ids = old.map((x) => x.id);
+  return ids.length ? await S.sb.from("events").delete().in("id", ids) : ins;
+}
 
 let delArmed = false, delTimer = null;
 function resetDel() { delArmed = false; clearTimeout(delTimer); $("f-del").textContent = "Excluir"; }
