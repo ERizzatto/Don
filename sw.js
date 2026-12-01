@@ -1,10 +1,10 @@
 // Service worker: guarda os arquivos do app para abrir rápido e funcionar como app instalado.
 // Os dados (Supabase) nunca passam pelo cache.
-const VERSION = "v15";
+const VERSION = "v16";
 const SHELL = [
   "./", "./index.html", "./style.css", "./app.js", "./config.js",
   "./vendor/supabase.js", "./manifest.webmanifest",
-  "./icons/icon-192.png", "./icons/apple-touch-icon.png", "./icons/don.svg",
+  "./icons/icon-192.png", "./icons/apple-touch-icon.png",
 ];
 
 self.addEventListener("install", (e) => {
