@@ -1,0 +1,781 @@
+(() => {
+"use strict";
+const $ = (id) => document.getElementById(id);
+const TURNOS = [["m", "Manhã"], ["t", "Tarde"], ["n", "Noite"]];
+const TLABEL = { m: "Manhã", t: "Tarde", n: "Noite" };
+// amarelo ("mel") é exclusivo dos eventos juntos, por isso não aparece aqui
+const COLORS = [["azul","Azul"],["rosa","Rosa"],["verde","Verde"],["roxo","Roxo"],["laranja","Laranja"],["vermelho","Vermelho"],["turquesa","Turquesa"],["marrom","Marrom"]];
+const SLOT_COLOR = { a: "azul", b: "rosa" };
+const pad = (n) => String(n).padStart(2, "0");
+const ymd = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+const parse = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+// Todo texto vindo do banco entra via textContent — nunca como HTML.
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+const S = {
+  sb: null, me: null, email: "",
+  couple: null, invite: null,
+  members: [],   // {user_id, nickname, color}
+  events: [],    // normalizados
+  view: "mine",
+  period: (() => { try { return localStorage.getItem("don.period") || "month"; } catch { return "month"; } })(),
+  cursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
+  sel: ymd(new Date()),
+  editing: null,
+  channel: null,
+};
+
+function show(screen) {
+  for (const id of ["s-setup", "s-auth", "s-onboard", "s-app"]) $(id).hidden = id !== screen;
+}
+function msg(id, text, isErr) {
+  const m = $(id); m.textContent = text || ""; m.hidden = !text; m.classList.toggle("err", !!isErr);
+}
+
+/* ================= início ================= */
+const cfg = window.APP_CONFIG || {};
+if (!cfg.SUPABASE_URL || cfg.SUPABASE_URL.includes("SEU-PROJETO") || !cfg.SUPABASE_ANON_KEY || cfg.SUPABASE_ANON_KEY.startsWith("COLE")) {
+  show("s-setup");
+  return;
+}
+S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+});
+
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});
+
+S.sb.auth.onAuthStateChange((_ev, session) => {
+  const uid = session?.user?.id || null;
+  if (uid === S.me) return;
+  S.me = uid; S.email = session?.user?.email || "";
+  if (uid) setTimeout(afterLogin, 0); else { teardown(); show("s-auth"); }
+});
+S.sb.auth.getSession().then(({ data }) => { if (!data.session) show("s-auth"); });
+
+/* ================= login ================= */
+let signUpMode = false;
+function setAuthMode(up) {
+  signUpMode = up;
+  $("a-submit").textContent = up ? "Criar conta" : "Entrar";
+  $("a-toggle").textContent = up ? "Já tenho conta — entrar" : "Não tenho conta — criar agora";
+  $("auth-sub").textContent = up ? "Crie sua conta. A senha precisa ter pelo menos 8 caracteres." : "Entre com sua conta.";
+  $("a-pass").autocomplete = up ? "new-password" : "current-password";
+  msg("a-msg", "");
+}
+$("a-toggle").onclick = () => setAuthMode(!signUpMode);
+
+function authError(e) {
+  const m = (e?.message || "").toLowerCase();
+  if (m.includes("invalid login")) return "E-mail ou senha incorretos.";
+  if (m.includes("not confirmed")) return "Confirme seu e-mail pelo link que enviamos e depois entre.";
+  if (m.includes("already registered")) return "Esse e-mail já tem conta. Toque em “Já tenho conta”.";
+  if (m.includes("password")) return "Senha fraca: use pelo menos 8 caracteres.";
+  if (m.includes("rate") || m.includes("too many")) return "Muitas tentativas. Espere alguns minutos e tente de novo.";
+  if (m.includes("fetch") || m.includes("network")) return "Sem conexão. Verifique a internet.";
+  return "Não foi possível continuar: " + (e?.message || "erro desconhecido");
+}
+
+$("auth-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const email = $("a-email").value.trim();
+  const password = $("a-pass").value;
+  if (!email || !password) return msg("a-msg", "Preencha e-mail e senha.", true);
+  if (signUpMode && password.length < 8) return msg("a-msg", "A senha precisa ter pelo menos 8 caracteres.", true);
+  $("a-submit").disabled = true;
+  try {
+    if (signUpMode) {
+      const { data, error } = await S.sb.auth.signUp({
+        email, password, options: { emailRedirectTo: location.origin + location.pathname },
+      });
+      if (error) throw error;
+      if (!data.session) { setAuthMode(false); msg("a-msg", "Conta criada! Abra o link que enviamos para " + email + " e depois entre aqui."); }
+    } else {
+      const { error } = await S.sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+    }
+  } catch (e) { msg("a-msg", authError(e), true); }
+  finally { $("a-submit").disabled = false; }
+});
+
+/* ================= casal ================= */
+async function afterLogin() {
+  const { data, error } = await S.sb.from("members").select("user_id, couple_id, nickname, color").eq("user_id", S.me).maybeSingle();
+  if (error) { show("s-onboard"); msg("o-msg", "Não foi possível carregar sua conta. Verifique a conexão.", true); return; }
+  if (!data) { show("s-onboard"); msg("o-msg", ""); return; }
+  S.couple = data.couple_id;
+  show("s-app");
+  await loadAll();
+  subscribe();
+}
+
+function rpcError(e) {
+  const m = e?.message || "";
+  if (m.includes("invalid_code")) return "Código não encontrado. Confira as letras e números.";
+  if (m.includes("couple_full")) return "Esse calendário já tem duas pessoas.";
+  if (m.includes("already_in_couple")) return "Sua conta já faz parte de um calendário.";
+  return "Não foi possível continuar. Tente de novo.";
+}
+let oColor = "a";
+document.querySelectorAll("#o-color button").forEach((b) => (b.onclick = () => {
+  oColor = b.dataset.c;
+  document.querySelectorAll("#o-color button").forEach((x) => x.setAttribute("aria-checked", x === b));
+}));
+$("o-create").onclick = async () => {
+  $("o-create").disabled = true;
+  const { error } = await S.sb.rpc("create_couple", { p_nickname: $("o-nick").value.trim(), p_color: oColor });
+  $("o-create").disabled = false;
+  if (error) return msg("o-msg", rpcError(error), true);
+  await afterLogin();
+  openSettings();
+};
+$("o-join").onclick = async () => {
+  const code = $("o-code").value.trim().toUpperCase();
+  if (code.length < 10) return msg("o-msg", "O código tem 10 caracteres.", true);
+  $("o-join").disabled = true;
+  const { error } = await S.sb.rpc("join_couple", { p_code: code, p_nickname: $("o-nick").value.trim() });
+  $("o-join").disabled = false;
+  if (error) return msg("o-msg", rpcError(error), true);
+  await afterLogin();
+};
+$("o-logout").onclick = () => S.sb.auth.signOut();
+
+/* ================= dados ================= */
+function norm(r) {
+  return {
+    id: r.id, owner: r.owner_id, together: r.together, title: r.title, date: r.date,
+    turnos: r.turnos || [], start: (r.start_time || "").slice(0, 5), end: (r.end_time || "").slice(0, 5), notes: r.notes || "",
+    color: r.color || null,
+  };
+}
+let loading = null;
+async function loadAll() {
+  if (loading) return loading;
+  loading = (async () => {
+    const [m, c, e] = await Promise.all([
+      S.sb.from("members").select("user_id, nickname, color, remind_minutes, morning_summary, notify_juntos").order("color"),
+      S.sb.from("couples").select("invite_code").maybeSingle(),
+      S.sb.from("events").select("*").order("date"),
+    ]);
+    if (m.error || e.error) notice("Sem conexão com os dados. Os compromissos aparecem quando a internet voltar.");
+    else notice("");
+    if (!m.error) S.members = m.data;
+    if (!c.error) S.invite = c.data?.invite_code || null;
+    if (!e.error) S.events = e.data.map(norm);
+    render();
+  })().finally(() => { loading = null; });
+  return loading;
+}
+let reloadTimer = null;
+function scheduleReload() { clearTimeout(reloadTimer); reloadTimer = setTimeout(loadAll, 250); }
+function subscribe() {
+  if (S.channel) return;
+  S.channel = S.sb.channel("casal-" + S.couple)
+    .on("postgres_changes", { event: "*", schema: "public", table: "events", filter: "couple_id=eq." + S.couple }, scheduleReload)
+    .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: "couple_id=eq." + S.couple }, scheduleReload)
+    .subscribe();
+}
+function teardown() {
+  if (S.channel) { S.sb.removeChannel(S.channel); S.channel = null; }
+  Object.assign(S, { couple: null, invite: null, members: [], events: [] });
+}
+// O iPhone pausa o app em segundo plano: ao voltar, recarrega.
+document.addEventListener("visibilitychange", () => { if (!document.hidden && S.couple) loadAll(); });
+function notice(text) { const n = $("notice"); n.textContent = text; n.hidden = !text; }
+
+/* ================= pessoas ================= */
+const meMember = () => S.members.find((m) => m.user_id === S.me);
+const partner = () => S.members.find((m) => m.user_id !== S.me) || null;
+const slotOf = (uid) => S.members.find((m) => m.user_id === uid)?.color || "a";
+// cor padrão: a da pessoa (azul/rosa) ou amarelo para eventos juntos
+const defaultColor = (together, owner) => together ? "mel" : SLOT_COLOR[slotOf(owner)];
+const colorKey = (e) => e.color || defaultColor(e.together, e.owner);
+const cssColor = (key) => `var(--c-${key})`;
+
+function nameOf(uid) {
+  const m = S.members.find((x) => x.user_id === uid);
+  if (m?.nickname) return m.nickname;
+  return uid === S.me ? "Você" : "Parceiro(a)";
+}
+
+/* ================= consultas ================= */
+const mine = () => S.events.filter((e) => !e.together && e.owner === S.me);
+const theirs = () => { const p = partner(); return p ? S.events.filter((e) => !e.together && e.owner === p.user_id) : []; };
+const juntos = () => S.events.filter((e) => e.together);
+const onDate = (list, date) => list.filter((e) => e.date === date);
+const busy = (list, date, t) => onDate(list, date).some((e) => e.turnos.includes(t));
+function sortEv(a, b) {
+  const sa = a.start || "99", sb = b.start || "99";
+  if (sa !== sb) return sa < sb ? -1 : 1;
+  const ti = (e) => { const i = TURNOS.findIndex(([k]) => e.turnos.includes(k)); return i < 0 ? 9 : i; };
+  return ti(a) - ti(b);
+}
+
+/* ================= desenho ================= */
+function render() {
+  const p = partner();
+  if (S.view === "partner" && !p) S.view = "mine";
+  $("v-mine").setAttribute("aria-pressed", S.view === "mine");
+  $("v-partner").setAttribute("aria-pressed", S.view === "partner");
+  $("v-shared").setAttribute("aria-pressed", S.view === "shared");
+  $("v-partner").textContent = p ? nameOf(p.user_id) : "Dela";
+  $("v-partner").hidden = !p;
+  $("fab").hidden = S.view === "partner";
+  const k = S.view === "mine" ? slotOf(S.me) : S.view === "partner" ? p.color : "j";
+  const rs = document.documentElement.style;
+  rs.setProperty("--accent", `var(--${k})`); rs.setProperty("--accent-soft", `var(--${k}-soft)`); rs.setProperty("--on-accent", `var(--on-${k})`);
+  for (const [id, p2] of [["p-day", "day"], ["p-week", "week"], ["p-month", "month"]]) $(id).setAttribute("aria-pressed", S.period === p2);
+  $("mtitle").textContent = periodTitle();
+  $("main").dataset.period = S.period;
+  $("cal").hidden = S.period !== "month";
+  $("week").hidden = S.period !== "week";
+  $("panel").hidden = S.period === "week";
+  renderWho(); renderLegend();
+  if (S.period === "month") renderGrid();
+  if (S.period === "week") renderWeek();
+  if (S.period !== "week") renderPanel();
+}
+
+/* ---------- períodos: dia, semana, mês ---------- */
+const weekStart = (ds) => { const d = parse(ds); return addDays(d, -d.getDay()); };
+function periodTitle() {
+  if (S.period === "month") return cap(S.cursor.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }));
+  if (S.period === "day") {
+    const d = parse(S.sel);
+    return cap(d.toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "short" })).replace(/\./g, "");
+  }
+  const a = weekStart(S.sel), b = addDays(a, 6);
+  const f = (d) => d.toLocaleDateString("pt-BR", { day: "numeric", month: "short" }).replace(/\./g, "").replace(" de ", " ");
+  return f(a) + " – " + f(b);
+}
+function setSel(ds) { S.sel = ds; const d = parse(ds); S.cursor = new Date(d.getFullYear(), d.getMonth(), 1); }
+function step(dir) {
+  if (S.period === "month") {
+    S.cursor = new Date(S.cursor.getFullYear(), S.cursor.getMonth() + dir, 1);
+    const t = new Date();
+    S.sel = ymd(S.cursor.getMonth() === t.getMonth() && S.cursor.getFullYear() === t.getFullYear() ? t : S.cursor);
+  } else setSel(ymd(addDays(parse(S.sel), dir * (S.period === "week" ? 7 : 1))));
+  render();
+}
+function setPeriod(p) {
+  S.period = p;
+  try { localStorage.setItem("don.period", p); } catch {}
+  setSel(S.sel); render();
+}
+
+// itens do dia conforme a aba
+function itemsFor(ds) {
+  if (S.view === "mine") return onDate(mine(), ds).sort(sortEv);
+  if (S.view === "partner") return onDate(theirs(), ds).sort(sortEv);
+  return onDate(juntos(), ds).sort(sortEv);
+}
+function busyLine(ds) {
+  const p = partner();
+  const who = [[S.me, mine()], ...(p ? [[p.user_id, theirs()]] : [])].map(([u, list]) => {
+    const ts = TURNOS.filter(([k]) => busy(list, ds, k)).map(([, l]) => l.toLowerCase());
+    return ts.length ? nameOf(u) + ": " + (ts.length === 3 ? "dia todo" : ts.join(", ")) : null;
+  }).filter(Boolean);
+  const free = p ? TURNOS.filter(([k]) => !busy(mine(), ds, k) && !busy(theirs(), ds, k) && !busy(juntos(), ds, k)).map(([, l]) => l.toLowerCase()) : [];
+  return { who, free };
+}
+
+function renderWeek() {
+  const W = $("week"); W.replaceChildren();
+  const a = weekStart(S.sel), todayS = ymd(new Date());
+  for (let i = 0; i < 7; i++) {
+    const d = addDays(a, i), ds = ymd(d);
+    const box = el("section", "wday" + (ds === todayS ? " today" : ""));
+    const head = el("button", "whead"); head.type = "button";
+    head.append(el("span", "wdn", cap(d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", ""))), el("span", "wnum", d.getDate()));
+    head.setAttribute("aria-label", "Abrir " + d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
+    head.onclick = () => { setSel(ds); setPeriod("day"); };
+    const body = el("div", "wbody");
+    const items = itemsFor(ds);
+    items.forEach((e) => body.append(evButton(e)));
+    if (S.view === "shared") {
+      const { who, free } = busyLine(ds);
+      if (who.length) body.append(el("div", "wbusy", "Ocupados · " + who.join(" · ")));
+      if (free.length) { const t = el("span", "tag free", "livres juntos: " + free.join(", ")); body.append(t); }
+    }
+    if (!body.childNodes.length) body.append(el("p", "empty", "Livre"));
+    box.append(head, body);
+    W.append(box);
+  }
+}
+
+function renderWho() {
+  const w = $("who"); w.replaceChildren();
+  S.members.forEach((m) => {
+    const p = el("span", "pill");
+    const sw = el("span", "sw"); sw.style.background = `var(--${m.color})`;
+    p.append(sw, document.createTextNode(nameOf(m.user_id)));
+    w.append(p);
+  });
+  w.append(el("span", "gear", "⚙︎"));
+}
+
+function renderLegend() {
+  const L = $("legend"); L.replaceChildren();
+  L.hidden = S.view !== "shared" || S.period !== "month";
+  if (L.hidden) return;
+  const p = partner();
+  const items = [[`var(--${slotOf(S.me)})`, nameOf(S.me)], [`var(--${p ? p.color : "b"})`, p ? nameOf(p.user_id) : "Parceiro(a)"], ["var(--j)", "Juntos"]];
+  items.forEach(([c, t]) => { const s = el("span"); const i = el("i"); i.style.background = c; s.append(i, document.createTextNode(t)); L.append(s); });
+  L.append(el("span", "", "Cada dia: Manhã · Tarde · Noite"));
+}
+
+function renderGrid() {
+  const g = $("grid"); g.replaceChildren();
+  const first = S.cursor;
+  const start = addDays(first, -first.getDay());
+  const todayS = ymd(new Date());
+  const A = S.members.find((m) => m.color === "a")?.user_id;
+  const B = S.members.find((m) => m.color === "b")?.user_id;
+  const evA = S.events.filter((e) => !e.together && e.owner === A);
+  const evB = S.events.filter((e) => !e.together && e.owner === B);
+  const J = juntos(), M = S.view === "partner" ? theirs() : mine();
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(start, i); const ds = ymd(d);
+    if (i === 35 && d.getMonth() !== first.getMonth()) break;
+    const cell = el("button", "day"); cell.type = "button";
+    cell.setAttribute("role", "gridcell");
+    if (d.getMonth() !== first.getMonth()) cell.classList.add("out");
+    if (ds === todayS) cell.classList.add("today");
+    cell.setAttribute("aria-selected", ds === S.sel);
+    cell.setAttribute("aria-label", d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
+    cell.append(el("span", "n", d.getDate()));
+    if (S.view !== "shared") {
+      const items = onDate(M, ds).sort(sortEv);
+      if (items.length) {
+        const dots = el("div", "dots");
+        items.slice(0, 6).forEach((e) => { const i = el("i"); i.style.setProperty("--c", cssColor(colorKey(e))); dots.append(i); });
+        cell.append(dots);
+        const chips = el("div", "chips");
+        items.slice(0, 3).forEach((e) => { const c = el("span", "chip", e.title); c.style.setProperty("--c", cssColor(colorKey(e))); chips.append(c); });
+        if (items.length > 3) chips.append(el("span", "chip more", "+" + (items.length - 3)));
+        cell.append(chips);
+      }
+    } else {
+      const jd = onDate(J, ds).sort(sortEv);
+      if (jd.length) {
+        const dots = el("div", "dots");
+        jd.slice(0, 6).forEach((e) => { const i = el("i"); i.style.setProperty("--c", cssColor(colorKey(e))); dots.append(i); });
+        cell.append(dots);
+      }
+      const sh = el("div", "shifts");
+      TURNOS.forEach(([k, lab]) => {
+        const row = el("div", "shift");
+        if (busy(J, ds, k)) row.classList.add("jt");
+        row.append(el("span", "l", lab[0]), el("i", busy(evA, ds, k) ? "pa" : ""), el("i", busy(evB, ds, k) ? "pb" : ""));
+        sh.append(row);
+      });
+      cell.append(sh);
+    }
+    cell.onclick = () => {
+      S.sel = ds; render();
+      if (matchMedia("(max-width:860px)").matches) $("panel").scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    g.append(cell);
+  }
+}
+
+function evButton(e) {
+  const editable = e.together || e.owner === S.me;
+  const b = el(editable ? "button" : "div", "ev" + (editable ? "" : " ro"));
+  if (editable) { b.type = "button"; b.onclick = () => openForm(e); }
+  const dot = el("span", "dot");
+  dot.style.background = cssColor(colorKey(e));
+  const body = el("div"); body.style.minWidth = "0";
+  body.append(el("div", "t", e.title));
+  const meta = [];
+  if (e.start) meta.push(e.start + (e.end ? "–" + e.end : ""));
+  if (e.turnos.length === 3) meta.push("Dia todo"); else if (e.turnos.length) meta.push(e.turnos.map((t) => TLABEL[t]).join(" + "));
+  if (e.together) meta.push("Juntos"); else if (S.view === "shared") meta.push(nameOf(e.owner));
+  body.append(el("div", "m", meta.join(" · ")));
+  if (e.notes) body.append(el("div", "m", e.notes));
+  b.append(dot, body);
+  return b;
+}
+
+function renderPanel() {
+  const P = $("panel"); P.replaceChildren();
+  if (S.period !== "day") P.append(el("h3", "", cap(parse(S.sel).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }))));
+  const J = onDate(juntos(), S.sel);
+  if (S.view !== "shared") {
+    const isMine = S.view === "mine";
+    P.append(el("div", "sub", isMine ? "Seus compromissos" : "Compromissos de " + nameOf(partner().user_id) + " · só para ver"));
+    const list = el("div", "tlist");
+    const items = onDate(isMine ? mine() : theirs(), S.sel).sort(sortEv);
+    if (!items.length) list.append(el("p", "empty", isMine ? "Nada marcado. Toque em “+ Compromisso” para adicionar." : "Nada marcado neste dia."));
+    else if (S.period === "day") {
+      // visão Dia: organizada por turno
+      TURNOS.forEach(([k, lab]) => {
+        const g = el("div", "tgroup"); g.append(el("h4", "", lab));
+        const its = items.filter((e) => e.turnos.includes(k));
+        its.forEach((e) => g.append(evButton(e)));
+        if (!its.length) g.append(el("p", "empty", "Livre"));
+        list.append(g);
+      });
+      const nt = items.filter((e) => !e.turnos.length);
+      if (nt.length) { const g = el("div", "tgroup"); g.append(el("h4", "", "Sem turno definido")); nt.forEach((e) => g.append(evButton(e))); list.append(g); }
+    } else items.forEach((e) => list.append(evButton(e)));
+    P.append(list);
+    return;
+  }
+  const p = partner();
+  if (!p) P.append(el("p", "empty", "O calendário da outra pessoa aparece aqui quando ela entrar com o código de convite (em ⚙︎ Ajustes)."));
+  const Mi = onDate(mine(), S.sel), Th = onDate(theirs(), S.sel);
+  const free = [];
+  const list = el("div", "tlist");
+  TURNOS.forEach(([k, lab]) => {
+    const g = el("div", "tgroup");
+    const h = el("h4", "", lab);
+    const has = (l) => l.filter((e) => e.turnos.includes(k)).sort(sortEv);
+    const jK = has(J), mK = has(Mi), tK = has(Th);
+    if (p && !jK.length && !mK.length && !tK.length) { h.append(el("span", "tag free", "os dois livres")); free.push(lab); }
+    g.append(h);
+    [...jK, ...mK, ...tK].forEach((e) => g.append(evButton(e)));
+    if (!p && !jK.length && !mK.length) g.append(el("p", "empty", "Livre"));
+    list.append(g);
+  });
+  const noTurn = [...J, ...Mi, ...Th].filter((e) => !e.turnos.length).sort(sortEv);
+  if (noTurn.length) {
+    const g = el("div", "tgroup"); g.append(el("h4", "", "Sem turno definido"));
+    noTurn.forEach((e) => g.append(evButton(e)));
+    list.append(g);
+  }
+  if (p) P.append(el("div", "sub", free.length ? "Livres juntos: " + free.join(", ") : "Sem turno livre em comum neste dia"));
+  P.append(list);
+}
+
+/* ================= formulário ================= */
+let fTurnos = new Set();
+function syncTurnos() {
+  document.querySelectorAll("#f-turnos button").forEach((b) => {
+    const t = b.dataset.t;
+    b.setAttribute("aria-pressed", t === "all" ? fTurnos.size === 3 : fTurnos.has(t));
+  });
+  showConflicts();
+}
+document.querySelectorAll("#f-turnos button").forEach((b) => (b.onclick = () => {
+  const t = b.dataset.t;
+  if (t === "all") fTurnos = fTurnos.size === 3 ? new Set() : new Set(["m", "t", "n"]);
+  else if (fTurnos.has(t)) fTurnos.delete(t); else fTurnos.add(t);
+  syncTurnos();
+}));
+function autoTurno() {
+  const s = $("f-start").value, e = $("f-end").value;
+  if (!s) return;
+  const h = (v) => Number(v.split(":")[0]);
+  const ts = (x) => (x < 12 ? "m" : x < 18 ? "t" : "n");
+  const a = ts(h(s));
+  const z = e ? ts(Math.max(h(s), h(e) - (e.endsWith(":00") ? 1 : 0))) : a;
+  const ord = ["m", "t", "n"];
+  fTurnos = new Set(ord.slice(ord.indexOf(a), Math.max(ord.indexOf(a), ord.indexOf(z)) + 1));
+  syncTurnos();
+}
+$("f-start").addEventListener("change", autoTurno);
+$("f-end").addEventListener("change", autoTurno);
+
+let fColor = "azul", colorTouched = false;
+function renderColors() {
+  // evento juntos é sempre amarelo: sem escolha de cor
+  $("f-colorbox").hidden = $("f-j").checked;
+  const box = $("f-colors"); box.replaceChildren();
+  COLORS.forEach(([k, label]) => {
+    const b = el("button"); b.type = "button";
+    b.setAttribute("role", "radio"); b.setAttribute("aria-label", label);
+    b.setAttribute("aria-checked", k === fColor);
+    b.style.setProperty("--c", cssColor(k));
+    if (k === fColor) b.textContent = "✓";
+    b.onclick = () => { fColor = k; colorTouched = true; renderColors(); };
+    box.append(b);
+  });
+}
+$("f-j").addEventListener("change", () => {
+  if (!colorTouched || $("f-j").checked) fColor = defaultColor($("f-j").checked, S.editing?.owner || S.me);
+  if (!$("f-j").checked && fColor === "mel") fColor = defaultColor(false, S.editing?.owner || S.me);
+  renderColors();
+});
+// Mesmo nome de antes (ex.: "Plantão") puxa a mesma cor automaticamente
+$("f-title").addEventListener("input", () => {
+  if (colorTouched || S.editing) return;
+  const t = $("f-title").value.trim().toLowerCase();
+  const prev = [...S.events].reverse().find((e) => e.title.toLowerCase() === t && e.owner === S.me && !e.together);
+  fColor = prev ? colorKey(prev) : defaultColor($("f-j").checked, S.me);
+  renderColors();
+});
+
+/* ---------- conflitos de horário ---------- */
+const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+function turnosOf(e) {
+  if (e.turnos && e.turnos.length) return e.turnos;
+  if (!e.start) return [];
+  const ts = (x) => (x < 720 ? "m" : x < 1080 ? "t" : "n");
+  const ord = ["m", "t", "n"], a = ord.indexOf(ts(toMin(e.start)));
+  const z = e.end && toMin(e.end) > toMin(e.start) ? ord.indexOf(ts(toMin(e.end) - 1)) : a;
+  return ord.slice(a, Math.max(a, z) + 1);
+}
+function rangeOf(e) {
+  if (!e.start) return null;
+  const s = toMin(e.start);
+  let en = e.end ? toMin(e.end) : s + 60;
+  if (en <= s) en += 1440;
+  return [s, en];
+}
+// mesmo dia e (horários que se cruzam, ou turnos em comum)
+function overlaps(a, b) {
+  if (a.date !== b.date) return false;
+  const ra = rangeOf(a), rb = rangeOf(b);
+  if (ra && rb) return ra[0] < rb[1] && rb[0] < ra[1];
+  const tb = turnosOf(b);
+  return turnosOf(a).some((t) => tb.includes(t));
+}
+function formCandidates() {
+  const date = $("f-date").value;
+  if (!date) return [];
+  const reps = S.editing ? 1 : Number($("f-rep").value) || 1;
+  const base = { turnos: TURNOS.map(([k]) => k).filter((k) => fTurnos.has(k)), start: $("f-start").value || "", end: $("f-end").value || "" };
+  return Array.from({ length: reps }, (_, i) => ({ ...base, date: ymd(addDays(parse(date), 7 * i)) }));
+}
+function findConflicts() {
+  const together = $("f-j").checked;
+  const owner = S.editing ? S.editing.owner : S.me;
+  // juntos: confere os calendários individuais dos dois; pessoal: confere os eventos juntos
+  const pool = together ? S.events.filter((e) => !e.together) : S.events.filter((e) => e.together);
+  const out = [];
+  for (const c of formCandidates()) {
+    if (!turnosOf(c).length) continue;
+    for (const e of pool) {
+      if (S.editing && e.id === S.editing.id) continue;
+      if (!together && owner !== S.me) continue;
+      if (overlaps(c, e)) out.push(e);
+    }
+  }
+  return out;
+}
+function showConflicts() {
+  const box = $("f-conflict"), list = findConflicts();
+  box.replaceChildren();
+  $("f-save").textContent = list.length ? "Salvar mesmo assim" : "Salvar";
+  box.hidden = !list.length;
+  if (!list.length) return;
+  box.append(el("strong", "", $("f-j").checked ? "Conflito com a agenda individual" : "Conflito com um evento juntos"));
+  const ul = el("ul");
+  list.slice(0, 6).forEach((e) => {
+    const who = e.together ? "Juntos" : nameOf(e.owner);
+    const when = e.start ? e.start + (e.end ? "–" + e.end : "") : turnosOf(e).map((t) => TLABEL[t].toLowerCase()).join(" + ");
+    const day = parse(e.date).toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "numeric" }).replace(".", "");
+    const li = el("li");
+    const dot = el("i"); dot.style.setProperty("--c", cssColor(colorKey(e)));
+    li.append(dot, document.createTextNode(`${who}: ${e.title} (${when}) · ${day}`));
+    ul.append(li);
+  });
+  if (list.length > 6) ul.append(el("li", "", `e mais ${list.length - 6}`));
+  box.append(ul);
+}
+for (const id of ["f-date", "f-start", "f-end", "f-rep", "f-j"]) $(id).addEventListener("change", () => showConflicts());
+
+function openForm(e) {
+  S.editing = e || null;
+  $("ftitle").textContent = e ? "Editar compromisso" : "Novo compromisso";
+  $("f-title").value = e?.title || "";
+  $("f-date").value = e?.date || S.sel;
+  $("f-start").value = e?.start || "";
+  $("f-end").value = e?.end || "";
+  $("f-notes").value = e?.notes || "";
+  $("f-j").checked = e ? e.together : S.view === "shared";
+  $("f-j").disabled = !!e && e.owner !== S.me;   // só o dono pode tirar o "juntos"
+  $("f-rep").value = "1"; $("f-rep").disabled = !!e;
+  fTurnos = new Set(e?.turnos || []); syncTurnos();
+  colorTouched = false;
+  fColor = e ? colorKey(e) : defaultColor($("f-j").checked, S.me);
+  renderColors();
+  showConflicts();
+  $("f-del").hidden = !e; resetDel();
+  msg("f-err", "");
+  $("sheet").hidden = false;
+}
+function closeSheets() { $("sheet").hidden = true; $("settings").hidden = true; S.editing = null; }
+$("f-cancel").onclick = closeSheets;
+$("s-cancel").onclick = closeSheets;
+for (const id of ["sheet", "settings"]) $(id).addEventListener("click", (ev) => { if (ev.target === $(id)) closeSheets(); });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeSheets(); });
+$("fab").onclick = () => openForm(null);
+
+function dbError(e) {
+  const m = (e?.message || "").toLowerCase();
+  if (m.includes("fetch") || m.includes("network")) return "Sem conexão. Tente de novo quando a internet voltar.";
+  if (e?.code === "42501" || m.includes("row-level")) return "Você não tem permissão para mudar esse compromisso.";
+  if (m.includes("check constraint")) return "Algum campo está grande demais.";
+  return "Não foi possível salvar agora. Tente de novo.";
+}
+
+$("form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const title = $("f-title").value.trim();
+  const date = $("f-date").value;
+  if (!title) return msg("f-err", "Dê um nome ao compromisso.", true);
+  if (!date) return msg("f-err", "Escolha a data.", true);
+  const body = {
+    title, date,
+    together: $("f-j").checked,
+    turnos: TURNOS.map(([k]) => k).filter((k) => fTurnos.has(k)),
+    start_time: $("f-start").value || null,
+    end_time: $("f-end").value || null,
+    notes: $("f-notes").value.trim(),
+  };
+  // guarda só cores escolhidas; a padrão acompanha a pessoa (se trocarem azul/rosa, muda junto)
+  const owner = S.editing ? S.editing.owner : S.me;
+  body.color = body.together || fColor === "mel" || fColor === defaultColor(false, owner) ? null : fColor;
+  $("f-save").disabled = true;
+  let res;
+  if (S.editing) {
+    res = await S.sb.from("events").update(body).eq("id", S.editing.id).select("id");
+    if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
+  } else {
+    const reps = Number($("f-rep").value) || 1;
+    const rows = Array.from({ length: reps }, (_, i) => ({ ...body, couple_id: S.couple, date: ymd(addDays(parse(date), 7 * i)) }));
+    res = await S.sb.from("events").insert(rows);
+  }
+  $("f-save").disabled = false;
+  if (res.error) return msg("f-err", dbError(res.error), true);
+  S.sel = date;
+  const d = parse(date); S.cursor = new Date(d.getFullYear(), d.getMonth(), 1);
+  closeSheets();
+  loadAll();
+});
+
+let delArmed = false, delTimer = null;
+function resetDel() { delArmed = false; clearTimeout(delTimer); $("f-del").textContent = "Excluir"; }
+$("f-del").onclick = async () => {
+  if (!delArmed) { delArmed = true; $("f-del").textContent = "Toque de novo para excluir"; delTimer = setTimeout(resetDel, 3000); return; }
+  resetDel();
+  const { error } = await S.sb.from("events").delete().eq("id", S.editing.id);
+  if (error) return msg("f-err", dbError(error), true);
+  closeSheets(); loadAll();
+};
+
+/* ================= ajustes ================= */
+function openSettings() {
+  $("s-nick").value = meMember()?.nickname || "";
+  $("s-invite").hidden = !S.invite;
+  $("s-code").textContent = S.invite || "";
+  $("s-email").textContent = S.email ? "Conectado como " + S.email : "";
+  const me = meMember() || {};
+  const rm = me.remind_minutes === undefined ? 60 : me.remind_minutes;
+  $("n-remind").value = rm == null ? "" : String(rm);
+  if (rm != null && $("n-remind").value === "") $("n-remind").value = "60";
+  $("n-morning").checked = me.morning_summary !== false;
+  $("n-juntos").checked = me.notify_juntos !== false;
+  const p = partner();
+  $("n-juntos-l").textContent = "Avisar quando " + (p ? nameOf(p.user_id) : "a outra pessoa") + " marcar algo juntos";
+  msg("s-msg", "");
+  refreshPushStatus();
+  $("settings").hidden = false;
+}
+
+/* ---------- notificações ---------- */
+function b64uToBytes(s) {
+  s = s.replace(/-/g, "+").replace(/_/g, "/");
+  const bin = atob(s + "===".slice((s.length + 3) % 4));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+const isStandalone = () => window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+async function currentSub() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+  const reg = await navigator.serviceWorker.getRegistration();
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+async function refreshPushStatus() {
+  const st = $("n-status"), en = $("n-enable"), te = $("n-test");
+  te.hidden = true; en.hidden = false; en.disabled = false;
+  if (!cfg.VAPID_PUBLIC_KEY) { st.textContent = "As notificações ainda não foram configuradas no servidor (veja o LEIA-ME)."; en.hidden = true; return; }
+  if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
+    st.textContent = isStandalone() ? "Este aparelho não aceita notificações. No iPhone, é preciso iOS 16.4 ou mais novo."
+      : "Para receber notificações, abra o Don pelo ícone na tela de início (Compartilhar → Adicionar à Tela de Início).";
+    en.hidden = true; return;
+  }
+  if (Notification.permission === "denied") { st.textContent = "Notificações bloqueadas. Libere em Ajustes do iPhone → Notificações → Don."; en.hidden = true; return; }
+  const sub = await currentSub().catch(() => null);
+  if (sub && Notification.permission === "granted") { st.textContent = "Ativadas neste aparelho ✓"; en.hidden = true; te.hidden = false; }
+  else st.textContent = "Desativadas neste aparelho.";
+}
+$("n-enable").onclick = async () => {
+  $("n-enable").disabled = true;
+  try {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { await refreshPushStatus(); return; }
+    const reg = await navigator.serviceWorker.ready;
+    const sub = (await reg.pushManager.getSubscription()) ||
+      (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(cfg.VAPID_PUBLIC_KEY) }));
+    const j = sub.toJSON();
+    const { error } = await S.sb.rpc("save_push_subscription", { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+    if (error) throw error;
+    msg("s-msg", "Notificações ativadas.");
+  } catch (e) {
+    msg("s-msg", "Não foi possível ativar as notificações agora. Tente de novo.", true);
+  }
+  await refreshPushStatus();
+};
+$("n-test").onclick = async () => {
+  $("n-test").disabled = true;
+  const { data, error } = await S.sb.functions.invoke("notify", { body: { test: true } });
+  $("n-test").disabled = false;
+  if (error) return msg("s-msg", "O servidor de notificações não respondeu. Confira a configuração no LEIA-ME.", true);
+  msg("s-msg", data?.sent ? "Teste enviado: deve chegar em instantes." : "Aguarde um minuto e tente de novo.");
+};
+async function removeThisDevice() {
+  try {
+    const sub = await currentSub();
+    if (sub) { await S.sb.from("push_subscriptions").delete().eq("endpoint", sub.endpoint); await sub.unsubscribe(); }
+  } catch {}
+}
+$("who").onclick = openSettings;
+$("s-copy").onclick = async () => {
+  try { await navigator.clipboard.writeText(S.invite); msg("s-msg", "Código copiado."); }
+  catch { const r = document.createRange(); r.selectNodeContents($("s-code")); const s = getSelection(); s.removeAllRanges(); s.addRange(r); msg("s-msg", "Selecionado: copie pelo menu do iPhone."); }
+};
+$("set-form").addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const rv = $("n-remind").value;
+  const { error } = await S.sb.from("members").update({
+    nickname: $("s-nick").value.trim().slice(0, 24),
+    remind_minutes: rv ? Number(rv) : null,
+    morning_summary: $("n-morning").checked,
+    notify_juntos: $("n-juntos").checked,
+  }).eq("user_id", S.me);
+  if (error) return msg("s-msg", dbError(error), true);
+  closeSheets(); loadAll();
+});
+let swapArmed = false;
+$("s-swap").onclick = async () => {
+  if (!swapArmed) { swapArmed = true; $("s-swap").textContent = "Toque de novo para trocar"; setTimeout(() => { swapArmed = false; $("s-swap").textContent = "Trocar azul ↔ rosa entre nós"; }, 3000); return; }
+  swapArmed = false; $("s-swap").textContent = "Trocar azul ↔ rosa entre nós";
+  const { error } = await S.sb.rpc("swap_colors");
+  if (error) return msg("s-msg", "Não foi possível trocar agora. Tente de novo.", true);
+  msg("s-msg", "Cores trocadas."); loadAll();
+};
+$("s-logout").onclick = async () => { closeSheets(); await removeThisDevice(); await S.sb.auth.signOut(); };
+
+/* ================= navegação ================= */
+$("v-mine").onclick = () => { S.view = "mine"; render(); };
+$("v-partner").onclick = () => { S.view = "partner"; render(); };
+$("v-shared").onclick = () => { S.view = "shared"; render(); };
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("today").onclick = () => { setSel(ymd(new Date())); render(); };
+$("p-day").onclick = () => setPeriod("day");
+$("p-week").onclick = () => setPeriod("week");
+$("p-month").onclick = () => setPeriod("month");
+// deslizar o dedo para o lado troca de dia/semana/mês
+let touch0 = null;
+$("main").addEventListener("touchstart", (e) => { const t = e.touches[0]; touch0 = { x: t.clientX, y: t.clientY }; }, { passive: true });
+$("main").addEventListener("touchend", (e) => {
+  if (!touch0) return;
+  const t = e.changedTouches[0], dx = t.clientX - touch0.x, dy = t.clientY - touch0.y;
+  touch0 = null;
+  if (Math.abs(dx) > 70 && Math.abs(dy) < 50) step(dx < 0 ? 1 : -1);
+}, { passive: true });
+})();

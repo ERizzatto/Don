@@ -1,0 +1,1 @@
+@supabase/supabase-js 2.119.0 (dist/umd/supabase.js), copiada do npm sem alterações.

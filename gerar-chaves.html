@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Don · gerar chaves</title>
+<style>
+  :root{--bg:#FCF7EC;--surface:#fff;--ink:#2B231D;--muted:#7C6E60;--line:#EADFC9;--pri:#F2B53F;color-scheme:light}
+  @media (prefers-color-scheme:dark){:root{--bg:#1B1712;--surface:#25201A;--ink:#F3EBDD;--muted:#B3A592;--line:#3E362C;color-scheme:dark}}
+  body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,sans-serif;padding:24px max(16px,env(safe-area-inset-left))}
+  main{max-width:640px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+  h1{font-family:ui-rounded,system-ui;margin:0}
+  p{margin:0;color:var(--muted)}
+  .k{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:8px}
+  .k b{font-size:.85rem;letter-spacing:.04em}
+  code{font:13px/1.4 ui-monospace,Menlo,monospace;word-break:break-all;user-select:all;-webkit-user-select:all}
+  button{align-self:flex-start;border:0;border-radius:999px;padding:9px 16px;background:var(--pri);color:#2B231D;font-weight:600;font-size:.9rem}
+  .warn{background:#FDEFD0;color:#5A3D00;padding:10px 12px;border-radius:10px}
+</style>
+</head>
+<body>
+<main>
+  <h1>Chaves das notificações</h1>
+  <p>As chaves são criadas aqui mesmo, no seu navegador, e não são enviadas para lugar nenhum. Recarregar a página cria chaves novas.</p>
+  <div class="warn">Copie as 4 de uma vez e guarde até terminar a configuração. A <strong>privada</strong> e o <strong>CRON_SECRET</strong> são segredos: só vão para o Supabase, nunca no app nem para outras pessoas.</div>
+  <div class="k"><b>VAPID_PUBLIC_KEY</b> <span>(vai no config.js e nos segredos do Supabase)</span><code id="pub">gerando…</code><button data-c="pub">Copiar</button></div>
+  <div class="k"><b>VAPID_PRIVATE_KEY</b> <span>(só nos segredos do Supabase)</span><code id="priv">gerando…</code><button data-c="priv">Copiar</button></div>
+  <div class="k"><b>CRON_SECRET</b> <span>(nos segredos do Supabase e no notificacoes.sql)</span><code id="cron">gerando…</code><button data-c="cron">Copiar</button></div>
+</main>
+<script>
+(async () => {
+  const b64u = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const kp = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+  document.getElementById("pub").textContent = b64u(new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey)));
+  document.getElementById("priv").textContent = (await crypto.subtle.exportKey("jwk", kp.privateKey)).d;
+  document.getElementById("cron").textContent = b64u(crypto.getRandomValues(new Uint8Array(32)));
+  document.querySelectorAll("button[data-c]").forEach((b) => b.onclick = async () => {
+    const t = document.getElementById(b.dataset.c).textContent;
+    try { await navigator.clipboard.writeText(t); b.textContent = "Copiado ✓"; }
+    catch { const r = document.createRange(); r.selectNodeContents(document.getElementById(b.dataset.c)); getSelection().removeAllRanges(); getSelection().addRange(r); b.textContent = "Selecionado: copie"; }
+    setTimeout(() => (b.textContent = "Copiar"), 2000);
+  });
+})();
+</script>
+</body>
+</html>

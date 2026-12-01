@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://*.supabase.co wss://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer">
+<title>Don</title>
+<meta name="theme-color" content="#F4F5F7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#141518" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Don">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/don.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- Tela: configuração faltando -->
+<section id="s-setup" class="screen center" hidden>
+  <div class="card">
+    <h1>Falta configurar</h1>
+    <p>Preencha <code>config.js</code> com a URL e a chave pública do seu projeto Supabase. O passo a passo está no arquivo LEIA-ME.</p>
+  </div>
+</section>
+
+<!-- Tela: login -->
+<section id="s-auth" class="screen center" hidden>
+  <form class="card" id="auth-form" novalidate>
+    <div class="brand"><img src="icons/icon-192.png" alt="" width="56" height="56"><h1>Don</h1></div>
+    <p class="muted" id="auth-sub">Entre com sua conta.</p>
+    <label class="f">E-mail<input id="a-email" type="email" autocomplete="email" inputmode="email" required></label>
+    <label class="f">Senha<input id="a-pass" type="password" autocomplete="current-password" minlength="8" required></label>
+    <div class="msg" id="a-msg" hidden></div>
+    <button type="submit" class="btn pri wide" id="a-submit">Entrar</button>
+    <button type="button" class="linkbtn" id="a-toggle">Não tenho conta — criar agora</button>
+  </form>
+</section>
+
+<!-- Tela: formar o casal -->
+<section id="s-onboard" class="screen center" hidden>
+  <div class="card">
+    <h1>Quase lá</h1>
+    <p class="muted">Agora vamos juntar o seu calendário com o da outra pessoa.</p>
+    <label class="f">Seu apelido<input id="o-nick" maxlength="24" placeholder="Ex.: Dudu"></label>
+    <div class="f">Sua cor (a outra pessoa fica com a outra)
+      <div class="pick" id="o-color" role="radiogroup" aria-label="Sua cor">
+        <button type="button" data-c="a" role="radio" aria-checked="true"><span class="sw sw-a"></span>Azul</button>
+        <button type="button" data-c="b" role="radio" aria-checked="false"><span class="sw sw-b"></span>Rosa</button>
+      </div>
+    </div>
+    <div class="split">
+      <div class="opt">
+        <h2>Sou o primeiro a entrar</h2>
+        <p class="muted">Cria o Don de vocês e gera um código para a outra pessoa.</p>
+        <button class="btn pri wide" id="o-create">Criar o nosso Don</button>
+      </div>
+      <div class="opt">
+        <h2>Recebi um código</h2>
+        <label class="f">Código de convite<input id="o-code" maxlength="10" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="Ex.: 46C4HWHMZ5"></label>
+        <button class="btn wide" id="o-join">Entrar no calendário</button>
+      </div>
+    </div>
+    <div class="msg" id="o-msg" hidden></div>
+    <button class="linkbtn" id="o-logout">Sair desta conta</button>
+  </div>
+</section>
+
+<!-- Tela principal -->
+<section id="s-app" class="screen" hidden>
+  <div class="wrap">
+    <header class="top">
+      <h1 class="appname"><img src="icons/icon-192.png" alt="" width="34" height="34">Don</h1>
+      <button class="who" id="who" aria-label="Ajustes"></button>
+    </header>
+
+    <div class="notice" id="notice" hidden></div>
+
+    <div class="bar">
+      <div class="segs">
+        <div class="seg" role="group" aria-label="De quem">
+          <button id="v-mine" aria-pressed="true">Meus</button>
+          <button id="v-partner" aria-pressed="false">Dela</button>
+          <button id="v-shared" aria-pressed="false">Juntos</button>
+        </div>
+        <div class="seg seg-sm" role="group" aria-label="Período">
+          <button id="p-day" aria-pressed="false">Dia</button>
+          <button id="p-week" aria-pressed="false">Semana</button>
+          <button id="p-month" aria-pressed="true">Mês</button>
+        </div>
+      </div>
+      <div class="month">
+        <button class="icon" id="prev" aria-label="Anterior">‹</button>
+        <h2 id="mtitle"></h2>
+        <button class="icon" id="next" aria-label="Próximo">›</button>
+        <button class="today-btn" id="today">Hoje</button>
+      </div>
+    </div>
+
+    <div class="legend" id="legend" hidden></div>
+
+    <div class="main" id="main">
+      <div class="week" id="week" hidden></div>
+      <div class="cal" id="cal">
+        <div class="dow"><div>Dom</div><div>Seg</div><div>Ter</div><div>Qua</div><div>Qui</div><div>Sex</div><div>Sáb</div></div>
+        <div class="grid" id="grid" role="grid"></div>
+      </div>
+      <aside class="panel" id="panel" aria-live="polite"></aside>
+    </div>
+  </div>
+  <button class="fab" id="fab">+ Compromisso</button>
+</section>
+
+<!-- Formulário de compromisso -->
+<div class="sheet" id="sheet" hidden>
+  <form class="box" id="form" novalidate>
+    <h3 id="ftitle">Novo compromisso</h3>
+    <label class="f">O quê<input id="f-title" maxlength="80" placeholder="Ex.: Plantão, academia, jantar"></label>
+    <div class="row">
+      <label class="f">Data<input id="f-date" type="date"></label>
+      <label class="f">Repetir<select id="f-rep">
+        <option value="1">Não repete</option>
+        <option value="4">Toda semana (4x)</option>
+        <option value="8">Toda semana (8x)</option>
+        <option value="12">Toda semana (12x)</option>
+      </select></label>
+    </div>
+    <div class="f">Turno
+      <div class="turnos" id="f-turnos">
+        <button type="button" data-t="m" aria-pressed="false">Manhã</button>
+        <button type="button" data-t="t" aria-pressed="false">Tarde</button>
+        <button type="button" data-t="n" aria-pressed="false">Noite</button>
+        <button type="button" data-t="all" aria-pressed="false">Dia todo</button>
+      </div>
+    </div>
+    <div class="row">
+      <label class="f">Início (opcional)<input id="f-start" type="time"></label>
+      <label class="f">Fim (opcional)<input id="f-end" type="time"></label>
+    </div>
+    <div class="f" id="f-colorbox">Cor
+      <div class="colors" id="f-colors" role="radiogroup" aria-label="Cor do compromisso"></div>
+    </div>
+    <label class="check"><input type="checkbox" id="f-j"> Evento juntos (aparece para os dois)</label>
+    <div class="conflict" id="f-conflict" role="status" hidden></div>
+    <label class="f">Observação<textarea id="f-notes" rows="2" maxlength="300"></textarea></label>
+    <div class="msg" id="f-err" hidden></div>
+    <div class="actions">
+      <button type="button" class="btn del" id="f-del" hidden>Excluir</button>
+      <div class="r">
+        <button type="button" class="btn" id="f-cancel">Cancelar</button>
+        <button type="submit" class="btn pri" id="f-save">Salvar</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<!-- Ajustes -->
+<div class="sheet" id="settings" hidden>
+  <form class="box" id="set-form" novalidate>
+    <h3>Ajustes</h3>
+    <label class="f">Seu apelido<input id="s-nick" maxlength="24"></label>
+    <div id="s-invite" class="invite" hidden>
+      <div class="muted">Código para a outra pessoa entrar</div>
+      <div class="code" id="s-code"></div>
+      <button type="button" class="btn" id="s-copy">Copiar código</button>
+    </div>
+    <div class="notif" id="s-notif">
+      <h4>Notificações</h4>
+      <p class="muted small" id="n-status"></p>
+      <div class="nbtns">
+        <button type="button" class="btn" id="n-enable">Ativar neste iPhone</button>
+        <button type="button" class="btn" id="n-test" hidden>Enviar teste</button>
+      </div>
+      <label class="f">Lembrete antes do compromisso
+        <select id="n-remind">
+          <option value="">Desligado</option>
+          <option value="15">15 minutos antes</option>
+          <option value="30">30 minutos antes</option>
+          <option value="60">1 hora antes</option>
+          <option value="120">2 horas antes</option>
+          <option value="720">12 horas antes</option>
+        </select>
+      </label>
+      <label class="tog"><input type="checkbox" id="n-morning"> Resumo do dia às 7h</label>
+      <label class="tog"><input type="checkbox" id="n-juntos"> <span id="n-juntos-l">Avisar quando marcarem algo juntos</span></label>
+    </div>
+    <div class="f">Cores dos calendários
+      <button type="button" class="btn" id="s-swap">Trocar azul ↔ rosa entre nós</button>
+    </div>
+    <p class="muted small" id="s-email"></p>
+    <div class="msg" id="s-msg" hidden></div>
+    <div class="actions">
+      <button type="button" class="btn del" id="s-logout">Sair</button>
+      <div class="r">
+        <button type="button" class="btn" id="s-cancel">Fechar</button>
+        <button type="submit" class="btn pri">Salvar</button>
+      </div>
+    </div>
+  </form>
+</div>
+
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

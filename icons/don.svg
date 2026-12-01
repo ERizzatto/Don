@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="70%">
+      <stop offset="0" stop-color="#FFE08A"/><stop offset=".65" stop-color="#F7C653"/><stop offset="1" stop-color="#EBA935"/>
+    </radialGradient>
+    <linearGradient id="fur" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2B2827"/><stop offset="1" stop-color="#151313"/>
+    </linearGradient>
+    <linearGradient id="earL" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#242120"/><stop offset="1" stop-color="#0E0D0D"/>
+    </linearGradient>
+    <linearGradient id="earR" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#1A1817"/><stop offset="1" stop-color="#2C2928"/>
+    </linearGradient>
+    <linearGradient id="muzzle" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3C3836"/><stop offset=".6" stop-color="#504A47"/><stop offset="1" stop-color="#6A6460"/>
+    </linearGradient>
+    <linearGradient id="beard" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8F8984"/><stop offset="1" stop-color="#B9B3AD"/>
+    </linearGradient>
+    <radialGradient id="iris" cx="40%" cy="35%" r="70%">
+      <stop offset="0" stop-color="#A06A36"/><stop offset=".6" stop-color="#6B3F1C"/><stop offset="1" stop-color="#3A200D"/>
+    </radialGradient>
+    <radialGradient id="nose" cx="35%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#3A3838"/><stop offset=".5" stop-color="#121111"/><stop offset="1" stop-color="#000"/>
+    </radialGradient>
+    <linearGradient id="tongue" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F58C9C"/><stop offset="1" stop-color="#E0606F"/>
+    </linearGradient>
+    <linearGradient id="band" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E8443A"/><stop offset="1" stop-color="#C02A22"/>
+    </linearGradient>
+    <radialGradient id="pom" cx="35%" cy="30%" r="75%">
+      <stop offset="0" stop-color="#DDF7F8"/><stop offset=".55" stop-color="#9EDDE0"/><stop offset="1" stop-color="#6FBFC4"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="512" height="512" fill="url(#bg)"/>
+
+  <!-- corpo e pescoço -->
+  <path d="M120 512 C122 446 158 402 200 384 L196 330 L316 330 L312 384 C354 402 390 446 392 512 Z" fill="url(#fur)"/>
+
+  <!-- orelha caída (esquerda) -->
+  <path d="M176 112 C138 100 96 128 86 170 C78 206 92 240 114 250 C132 258 146 240 156 214 C164 192 176 164 194 142 Z" fill="url(#earL)"/>
+  <path d="M120 236 C132 240 142 226 150 206" stroke="#3A3634" stroke-width="4" fill="none" stroke-linecap="round" opacity=".8"/>
+
+  <!-- orelha em pé (direita) -->
+  <path d="M300 116 C320 88 350 54 378 36 C396 26 414 36 414 58 C416 104 404 154 364 196 Z" fill="url(#earR)"/>
+  <path d="M322 120 C338 98 362 70 384 56 C394 90 388 132 360 168 Z" fill="#3B3230" opacity=".55"/>
+  <path d="M378 36 C396 26 414 36 414 58 C404 74 392 82 380 84 C384 66 382 50 378 36 Z" fill="#33302F"/>
+
+  <!-- cabeça com pelo arrepiado nas bochechas -->
+  <path d="M256 90 C336 90 376 148 374 210 C373 238 366 258 356 276 L368 290 L350 296 L360 312 L340 314 L346 332 L326 330
+           C310 360 286 386 256 388 C226 386 202 360 186 330 L166 332 L172 314 L152 312 L162 296 L144 290 L156 276
+           C146 258 139 238 138 210 C136 148 176 90 256 90 Z" fill="url(#fur)"/>
+  <!-- topete -->
+  <path d="M208 104 C210 88 224 80 234 90 C238 76 254 72 262 86 C270 74 288 78 288 94 C298 90 308 98 304 108 C280 100 232 100 208 104 Z" fill="#2B2827"/>
+  <!-- luz na testa -->
+  <!-- sobrancelhas -->
+  <path d="M178 182 C190 170 214 168 228 178" stroke="#4A4442" stroke-width="6" fill="none" stroke-linecap="round"/>
+  <path d="M284 178 C298 168 322 170 334 182" stroke="#4A4442" stroke-width="6" fill="none" stroke-linecap="round"/>
+
+  <!-- olhos -->
+  <g>
+    <circle cx="206" cy="218" r="27" fill="#0D0B0B"/>
+    <circle cx="206" cy="218" r="24" fill="url(#iris)"/>
+    <circle cx="207" cy="219" r="13" fill="#090808"/>
+    <circle cx="215" cy="207" r="7.5" fill="#FFFFFF"/>
+    <circle cx="198" cy="229" r="3" fill="#FFFFFF" opacity=".7"/>
+    <circle cx="306" cy="218" r="27" fill="#0D0B0B"/>
+    <circle cx="306" cy="218" r="24" fill="url(#iris)"/>
+    <circle cx="305" cy="219" r="13" fill="#090808"/>
+    <circle cx="314" cy="207" r="7.5" fill="#FFFFFF"/>
+    <circle cx="297" cy="229" r="3" fill="#FFFFFF" opacity=".7"/>
+  </g>
+
+  <!-- focinho -->
+  <path d="M256 246 C302 246 334 278 336 318 C338 358 300 386 256 386 C212 386 174 358 176 318 C178 278 210 246 256 246 Z" fill="url(#muzzle)"/>
+  <g stroke="#7E7873" stroke-width="2.5" stroke-linecap="round" opacity=".7">
+    <path d="M196 300 l-8 -3"/><path d="M200 312 l-9 0"/><path d="M316 300 l8 -3"/><path d="M312 312 l9 0"/>
+    <path d="M232 262 l-3 -6"/><path d="M280 262 l3 -6"/>
+  </g>
+  <g fill="#262222"><circle cx="200" cy="292" r="2.2"/><circle cx="208" cy="304" r="2.2"/><circle cx="196" cy="316" r="2.2"/>
+    <circle cx="312" cy="292" r="2.2"/><circle cx="304" cy="304" r="2.2"/><circle cx="316" cy="316" r="2.2"/></g>
+
+  <!-- barba grisalha -->
+  <path d="M206 352 C222 378 290 378 306 352 C314 374 308 396 296 410 L288 402 L282 418 L272 404 L264 422 L256 406 L248 422 L240 404 L230 418 L224 402 L216 410 C204 396 198 374 206 352 Z" fill="url(#beard)"/>
+  <g stroke="#D4CFCA" stroke-width="2" stroke-linecap="round" opacity=".8">
+    <path d="M226 384 l-4 14"/><path d="M246 388 l-2 16"/><path d="M266 388 l2 16"/><path d="M286 384 l4 14"/>
+  </g>
+
+  <!-- nariz -->
+  <path d="M218 270 C218 248 294 248 294 270 C294 294 274 310 256 310 C238 310 218 294 218 270 Z" fill="url(#nose)"/>
+  <path d="M232 280 C236 274 246 276 246 284 C242 288 234 288 232 280 Z" fill="#000"/>
+  <path d="M280 280 C276 274 266 276 266 284 C270 288 278 288 280 280 Z" fill="#000"/>
+  <ellipse cx="242" cy="262" rx="12" ry="6" fill="#FFFFFF" opacity=".28"/>
+  <path d="M256 310 L256 322" stroke="#1A1616" stroke-width="4" stroke-linecap="round"/>
+
+  <!-- boca aberta -->
+  <path d="M204 322 C222 334 290 334 308 322 C304 356 286 378 256 378 C226 378 208 356 204 322 Z" fill="#1C1111"/>
+  <path d="M224 342 C230 328 282 328 288 342 C288 364 274 374 256 374 C238 374 224 364 224 342 Z" fill="url(#tongue)"/>
+  <path d="M256 340 L256 362" stroke="#C24A5C" stroke-width="3" stroke-linecap="round"/>
+  <ellipse cx="244" cy="346" rx="8" ry="4" fill="#FFFFFF" opacity=".3"/>
+  <path d="M216 332 l7 18 l8 -16 Z" fill="#FFF6E3"/>
+  <path d="M296 332 l-7 18 l-8 -16 Z" fill="#FFF6E3"/>
+  <path d="M204 322 C222 334 290 334 308 322" stroke="#3A3634" stroke-width="4" fill="none" stroke-linecap="round"/>
+
+  <!-- bandana -->
+  <g transform="translate(256 0) scale(.94 .94) translate(-256 12)">
+  <path d="M142 414 C196 392 316 392 370 414 L354 450 C306 486 206 486 158 450 Z" fill="url(#band)"/>
+  <path d="M150 420 C200 404 312 404 362 420" stroke="#FF7A6E" stroke-width="3" fill="none" opacity=".7"/>
+  <path d="M256 404 C254 430 256 456 260 476" stroke="#A82219" stroke-width="3" fill="none" opacity=".5"/>
+  <g fill="#FFD84D"><circle cx="194" cy="432" r="5"/><circle cx="232" cy="456" r="5"/><circle cx="286" cy="450" r="5"/><circle cx="326" cy="428" r="5"/></g>
+  <g fill="#FFFFFF"><path d="M214 420 l3 6 6 1 -5 4 1 6 -5 -3 -5 3 1 -6 -5 -4 6 -1 Z"/><path d="M302 416 l3 6 6 1 -5 4 1 6 -5 -3 -5 3 1 -6 -5 -4 6 -1 Z"/></g>
+  <g fill="#3E7BD6"><circle cx="262" cy="426" r="4.5"/><circle cx="178" cy="446" r="4"/><circle cx="338" cy="446" r="4"/></g>
+  <path d="M158 450 C206 486 306 486 354 450" stroke="#9EDDE0" stroke-width="6" fill="none"/>
+  <!-- pompons -->
+  <g stroke="#9EDDE0" stroke-width="3">
+    <path d="M164 456 v8"/><path d="M194 472 v8"/><path d="M226 482 v8"/><path d="M256 486 v8"/><path d="M286 482 v8"/><path d="M318 472 v8"/><path d="M348 456 v8"/>
+  </g>
+  <g fill="url(#pom)">
+    <circle cx="164" cy="472" r="12"/><circle cx="194" cy="488" r="12"/><circle cx="226" cy="498" r="12"/>
+    <circle cx="256" cy="502" r="12"/><circle cx="286" cy="498" r="12"/><circle cx="318" cy="488" r="12"/><circle cx="348" cy="472" r="12"/>
+  </g>
+  </g>
+</svg>
