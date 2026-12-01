@@ -34,7 +34,7 @@ create table if not exists public.events (
   start_time  time,
   end_time    time,
   notes       text not null default '' check (char_length(notes) <= 300),
-  color       text check (color in ('azul','rosa','mel','verde','roxo','laranja','vermelho','turquesa','marrom')),
+  color       text,
   created_at  timestamptz not null default now(),
   updated_at  timestamptz not null default now()
 );
@@ -42,6 +42,9 @@ create index if not exists events_couple_date on public.events (couple_id, date)
 
 -- Atualizações para quem já rodou uma versão anterior deste arquivo
 alter table public.events add column if not exists color text;
+-- paleta de cores dos compromissos (amarelo "mel" só para eventos juntos)
+alter table public.events drop constraint if exists events_color_check;
+alter table public.events add constraint events_color_check check (color in ('vermelho','coral','laranja','lima','verde','menta','turquesa','celeste','azul','indigo','roxo','lilas','rosa','magenta','marrom','grafite','mel'));
 alter table public.events add column if not exists updated_by uuid references auth.users(id) on delete set null;
 
 -- compromissos que se repetem compartilham o mesmo series_id (para editar/apagar a série)
@@ -52,10 +55,6 @@ create index if not exists events_series on public.events (series_id) where seri
 alter table public.events add column if not exists repeat_rule jsonb;
 do $$ begin
   alter table public.events add constraint events_repeat_rule_size check (repeat_rule is null or pg_column_size(repeat_rule) < 600);
-exception when duplicate_object then null; end $$;
-do $$ begin
-  alter table public.events add constraint events_color_check
-    check (color in ('azul','rosa','mel','verde','roxo','laranja','vermelho','turquesa','marrom'));
 exception when duplicate_object then null; end $$;
 -- amarelo ("mel") é exclusivo dos eventos juntos
 do $$ begin
@@ -252,3 +251,25 @@ begin
 end $$;
 revoke all on function public.save_push_subscription(text, text, text) from public, anon;
 grant execute on function public.save_push_subscription(text, text, text) to authenticated;
+
+-- =====================================================================
+-- Valores dos plantões (só o dono vê e altera os próprios valores)
+-- =====================================================================
+create table if not exists public.event_finance (
+  event_id   uuid primary key references public.events(id) on delete cascade,
+  user_id    uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  amount     numeric(10,2) not null default 0 check (amount >= 0 and amount < 10000000),
+  place      text not null default '' check (char_length(place) <= 60),
+  paid       boolean not null default false,
+  updated_at timestamptz not null default now()
+);
+alter table public.event_finance enable row level security;
+revoke all on public.event_finance from anon, authenticated;
+grant select, insert, update, delete on public.event_finance to authenticated;
+drop policy if exists finance_own on public.event_finance;
+create policy finance_own on public.event_finance for all to authenticated
+  using (user_id = auth.uid())
+  with check (
+    user_id = auth.uid()
+    and exists (select 1 from public.events e where e.id = event_id and e.owner_id = auth.uid() and not e.together)
+  );

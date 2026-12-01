@@ -9,8 +9,9 @@
   --pri:#1F2328; --on-pri:#FFFFFF;    /* botões principais */
   --sel:#E39A1E;
   --on-a:#FFFFFF; --on-b:#FFFFFF; --on-j:#2B231D;
-  --c-azul:#3B82C4; --c-rosa:#E0607E; --c-mel:#E39A1E; --c-verde:#3E9B5A; --c-roxo:#8B6CC9;
-  --c-laranja:#E8743B; --c-vermelho:#D2433A; --c-turquesa:#1FA2A6; --c-marrom:#8A6A4F;
+  --c-vermelho:#D2433A; --c-coral:#EE6F5D; --c-laranja:#E8743B; --c-lima:#7BAA1E; --c-verde:#3E9B5A; --c-menta:#2EAF8A;
+  --c-turquesa:#1FA2A6; --c-celeste:#3BA6DE; --c-azul:#3B82C4; --c-indigo:#5563C9; --c-roxo:#8B6CC9; --c-lilas:#B07CD8;
+  --c-rosa:#E0607E; --c-magenta:#C4478F; --c-marrom:#8A6A4F; --c-grafite:#5F6670; --c-mel:#E39A1E;
   --accent:var(--a); --accent-soft:var(--a-soft); --on-accent:var(--on-a);
   --free:#3E9B5A; --danger:#C2362B; --focus:#3B82C4;
   --display: ui-rounded, "SF Pro Rounded", system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -25,8 +26,9 @@
   --j:#F2B84B; --j-soft:#3E3118; --pri:#ECEEF1; --on-pri:#141518; --sel:#F2B84B;
   --free:#74C98E; --danger:#FF8A80; --focus:#7DB6EA;
   --on-a:#11202E; --on-b:#2A1218; --on-j:#2B231D;
-  --c-azul:#7DB6EA; --c-rosa:#F28CA4; --c-mel:#F2B84B; --c-verde:#74C98E; --c-roxo:#B39AF0;
-  --c-laranja:#F59A66; --c-vermelho:#F07A6E; --c-turquesa:#5CCFD2; --c-marrom:#C29C7C;
+  --c-vermelho:#F07A6E; --c-coral:#FF9A8A; --c-laranja:#F59A66; --c-lima:#A8D15A; --c-verde:#74C98E; --c-menta:#5FD3B0;
+  --c-turquesa:#5CCFD2; --c-celeste:#7CCBF2; --c-azul:#7DB6EA; --c-indigo:#8E98EE; --c-roxo:#B39AF0; --c-lilas:#D1A8F0;
+  --c-rosa:#F28CA4; --c-magenta:#E57DB8; --c-marrom:#C29C7C; --c-grafite:#A4ABB5; --c-mel:#F2B84B;
   color-scheme: dark}}
 
 *{box-sizing:border-box}
@@ -266,3 +268,44 @@ input[type="date"],input[type="time"]{-webkit-appearance:none;appearance:none;mi
 /* botões de apagar série */
 .btn.danger{background:#D63A30;border-color:#D63A30;color:#fff;font-weight:600}
 #f-scope button:disabled{opacity:.4}
+
+/* paleta: 8 por linha */
+.colors{display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px;justify-items:center}
+.colors button{width:32px;height:32px}
+@media (max-width:360px){.colors{grid-template-columns:repeat(6,minmax(0,1fr))}}
+/* valores no formulário */
+.finbox{display:flex;flex-direction:column;gap:10px;padding:12px;border-radius:12px;background:var(--sunk)}
+.finbox .f input{background:var(--surface)}
+/* aba Valores */
+.money{display:flex;flex-direction:column;gap:14px;max-width:720px;width:100%;margin:0 auto}
+.mcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.mcard{background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.mcard span{font-size:.75rem;color:var(--muted);letter-spacing:.02em}
+.mcard b{font-family:var(--display);font-size:1.05rem;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mcard.ok b{color:var(--free)}
+.mcard.due b{color:var(--accent)}
+.prow{display:flex;flex-direction:column;gap:5px}
+.ptop{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.ptop .pname{font-weight:600;min-width:0;overflow-wrap:anywhere}
+.ptop b{font-variant-numeric:tabular-nums;flex:none}
+.pbar{height:8px;border-radius:4px;background:var(--sunk);overflow:hidden}
+.pbar i{display:block;height:100%;background:var(--accent);border-radius:4px}
+.psub{font-size:.8rem;color:var(--muted)}
+.mrow{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 10px;border-radius:10px;background:var(--sunk)}
+.mdate{display:flex;flex-direction:column;align-items:center;line-height:1.1}
+.mdate b{font-family:var(--display);font-size:1.15rem;font-variant-numeric:tabular-nums}
+.mdate span{font-size:.7rem;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.mmid{min-width:0}
+.mmid .t{font-weight:500;overflow-wrap:anywhere}
+.mmid .m{font-size:.8rem;color:var(--muted);overflow-wrap:anywhere}
+.mright{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.mright b{font-variant-numeric:tabular-nums}
+.paidbtn{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:4px 10px;font-size:.75rem;color:var(--ink);white-space:nowrap}
+.paidbtn[aria-pressed="true"]{background:var(--free);border-color:var(--free);color:#fff}
+.mrow.paid .mright b{color:var(--muted)}
+.segs .seg:first-child button{padding:8px 13px}
+/* cartões de valores: total largo em cima; recebido e a receber lado a lado */
+.mcards{grid-template-columns:repeat(2,minmax(0,1fr))}
+.mcard:first-child{grid-column:1/-1}
+.mcard:first-child b{font-size:1.6rem}
+.mcard b{white-space:nowrap;font-size:1.15rem}

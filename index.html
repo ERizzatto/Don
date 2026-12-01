@@ -85,8 +85,9 @@
           <button id="v-mine" aria-pressed="true">Meus</button>
           <button id="v-partner" aria-pressed="false">Dela</button>
           <button id="v-shared" aria-pressed="false">Juntos</button>
+          <button id="v-money" aria-pressed="false">Valores</button>
         </div>
-        <div class="seg seg-sm" role="group" aria-label="Período">
+        <div class="seg seg-sm" role="group" aria-label="Período" id="periods">
           <button id="p-day" aria-pressed="false">Dia</button>
           <button id="p-week" aria-pressed="false">Semana</button>
           <button id="p-month" aria-pressed="true">Mês</button>
@@ -104,6 +105,7 @@
 
     <div class="main" id="main">
       <div class="week" id="week" hidden></div>
+      <div class="money" id="money" hidden></div>
       <div class="cal" id="cal">
         <div class="dow"><div>Dom</div><div>Seg</div><div>Ter</div><div>Qua</div><div>Qui</div><div>Sex</div><div>Sáb</div></div>
         <div class="grid" id="grid" role="grid"></div>
@@ -169,6 +171,15 @@
     </div>
     <label class="check"><input type="checkbox" id="f-j"> Evento juntos (aparece para os dois)</label>
     <div class="conflict" id="f-conflict" role="status" hidden></div>
+    <div class="finbox" id="f-finbox">
+      <div class="f">Valor e local <span class="muted small">(só você vê)</span></div>
+      <div class="row">
+        <label class="f">Valor (R$)<input id="f-valor" inputmode="decimal" autocomplete="off" placeholder="0,00"></label>
+        <label class="f">Local / clínica<input id="f-local" list="f-places" maxlength="60" autocomplete="off" placeholder="Ex.: Hospital X"></label>
+      </div>
+      <datalist id="f-places"></datalist>
+      <label class="tog"><input type="checkbox" id="f-pago"> Já recebi</label>
+    </div>
     <label class="f">Observação<textarea id="f-notes" rows="2" maxlength="300"></textarea></label>
     <div class="f" id="f-scopebox" hidden>Este compromisso se repete. Aplicar a:
       <div class="seg seg-sm scope" id="f-scope" role="radiogroup" aria-label="Aplicar a">

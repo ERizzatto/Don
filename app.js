@@ -4,7 +4,8 @@ const $ = (id) => document.getElementById(id);
 const TURNOS = [["m", "Manhã"], ["t", "Tarde"], ["n", "Noite"]];
 const TLABEL = { m: "Manhã", t: "Tarde", n: "Noite" };
 // amarelo ("mel") é exclusivo dos eventos juntos, por isso não aparece aqui
-const COLORS = [["azul","Azul"],["rosa","Rosa"],["verde","Verde"],["roxo","Roxo"],["laranja","Laranja"],["vermelho","Vermelho"],["turquesa","Turquesa"],["marrom","Marrom"]];
+const COLORS = [["vermelho","Vermelho"],["coral","Coral"],["laranja","Laranja"],["lima","Lima"],["verde","Verde"],["menta","Menta"],["turquesa","Turquesa"],["celeste","Celeste"],
+  ["azul","Azul"],["indigo","Índigo"],["roxo","Roxo"],["lilas","Lilás"],["rosa","Rosa"],["magenta","Magenta"],["marrom","Marrom"],["grafite","Grafite"]];
 const SLOT_COLOR = { a: "azul", b: "rosa" };
 const pad = (n) => String(n).padStart(2, "0");
 const ymd = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
@@ -19,6 +20,7 @@ const S = {
   couple: null, invite: null,
   members: [],   // {user_id, nickname, color}
   events: [],    // normalizados
+  fin: {},       // valores dos MEUS plantões: event_id -> { amount, place, paid }
   view: "mine",
   period: (() => { try { return localStorage.getItem("don.period") || "month"; } catch { return "month"; } })(),
   cursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -44,7 +46,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v18";
+const APP_VERSION = "v19";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -167,11 +169,14 @@ let loading = null;
 async function loadAll() {
   if (loading) return loading;
   loading = (async () => {
-    const [m, c, e] = await Promise.all([
+    const [m, c, e, f] = await Promise.all([
       S.sb.from("members").select("user_id, nickname, color, remind_minutes, morning_summary, notify_juntos").order("color"),
       S.sb.from("couples").select("invite_code").maybeSingle(),
       S.sb.from("events").select("*").order("date"),
+      S.sb.from("event_finance").select("event_id, amount, place, paid"),
     ]);
+    // valores: se o banco ainda não tem a tabela, só não mostra
+    if (!f.error) S.fin = Object.fromEntries(f.data.map((r) => [r.event_id, { amount: Number(r.amount) || 0, place: r.place || "", paid: !!r.paid }]));
     if (m.error || e.error) notice("Sem conexão com os dados. Os compromissos aparecem quando a internet voltar.");
     else notice("");
     if (!m.error) S.members = m.data;
@@ -231,25 +236,129 @@ function sortEv(a, b) {
   return startKey(a) - startKey(b) || (a.end || "").localeCompare(b.end || "") || a.title.localeCompare(b.title, "pt-BR");
 }
 
+/* ================= valores ================= */
+const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+// aceita "1.200,50", "1200,5", "1200.50", "R$ 1.200"
+function parseMoney(v) {
+  v = String(v || "").replace(/[^\d,.]/g, "");
+  if (!v) return 0;
+  if (v.includes(",")) v = v.replace(/\./g, "").replace(",", ".");
+  else if ((v.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(v)) v = v.replace(/\./g, "");
+  const n = Number(v);
+  return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
+}
+const moneyInput = (n) => (n ? n.toFixed(2).replace(".", ",") : "");
+function finForm() { return { amount: parseMoney($("f-valor").value), place: $("f-local").value.trim().slice(0, 60), paid: $("f-pago").checked }; }
+// grava (ou apaga) os valores de vários compromissos; quem não tinha valor e continua sem não gera nenhuma chamada
+async function saveFinance(ids, f, editedId) {
+  ids = ids.filter(Boolean);
+  if (!ids.length) return {};
+  const empty = !f.amount && !f.place;
+  const had = ids.filter((id) => S.fin[id]);
+  if (empty) return had.length ? await S.sb.from("event_finance").delete().in("event_id", had) : {};
+  const rows = ids.map((id) => ({
+    event_id: id, amount: f.amount, place: f.place,
+    paid: id === editedId ? f.paid : (S.fin[id] ? S.fin[id].paid : (ids.length === 1 ? f.paid : false)),
+  }));
+  return await S.sb.from("event_finance").upsert(rows, { onConflict: "event_id" });
+}
+
+function renderMoney() {
+  const M = $("money"); M.replaceChildren();
+  const y = S.cursor.getFullYear(), mo = S.cursor.getMonth();
+  const prefix = `${y}-${pad(mo + 1)}`;
+  const items = S.events.filter((e) => e.owner === S.me && !e.together && S.fin[e.id] && e.date.startsWith(prefix))
+    .sort((a, b) => a.date.localeCompare(b.date) || sortEv(a, b));
+  const sum = (l) => l.reduce((t, e) => t + S.fin[e.id].amount, 0);
+  const total = sum(items), recebido = sum(items.filter((e) => S.fin[e.id].paid));
+
+  const cards = el("div", "mcards");
+  for (const [lab, val, cls] of [["Total do mês", total, ""], ["Recebido", recebido, "ok"], ["A receber", total - recebido, "due"]]) {
+    const c = el("div", "mcard " + cls); c.append(el("span", "", lab), el("b", "", BRL.format(val))); cards.append(c);
+  }
+  M.append(cards);
+
+  if (!items.length) {
+    const e = el("div", "panel");
+    e.append(el("p", "empty", "Nenhum plantão com valor neste mês. Ao criar ou editar um compromisso, preencha “Valor” e “Local”."));
+    M.append(e);
+    return;
+  }
+
+  // por local
+  const by = new Map();
+  for (const e of items) {
+    const f = S.fin[e.id], k = f.place || "Sem local";
+    const g = by.get(k) || { n: 0, total: 0, due: 0 };
+    g.n++; g.total += f.amount; if (!f.paid) g.due += f.amount;
+    by.set(k, g);
+  }
+  const groups = [...by.entries()].sort((a, b) => b[1].total - a[1].total);
+  const max = Math.max(...groups.map(([, g]) => g.total)) || 1;
+  const pl = el("div", "panel");
+  pl.append(el("h3", "", "Por local"));
+  for (const [name, g] of groups) {
+    const row = el("div", "prow");
+    const top = el("div", "ptop");
+    top.append(el("span", "pname", name), el("b", "", BRL.format(g.total)));
+    const bar = el("div", "pbar"); const fill = el("i"); fill.style.width = Math.max(4, Math.round((g.total / max) * 100)) + "%"; bar.append(fill);
+    const sub = el("div", "psub", `${g.n} ${g.n === 1 ? "plantão" : "plantões"}` + (g.due ? ` · a receber ${BRL.format(g.due)}` : " · tudo recebido ✓"));
+    row.append(top, bar, sub);
+    pl.append(row);
+  }
+  M.append(pl);
+
+  // lista do mês, com "recebido" de um toque
+  const ls = el("div", "panel");
+  ls.append(el("h3", "", "Plantões do mês"));
+  for (const e of items) {
+    const f = S.fin[e.id];
+    const row = el("div", "mrow" + (f.paid ? " paid" : ""));
+    const d = parse(e.date);
+    const left = el("div", "mdate");
+    left.append(el("b", "", String(d.getDate()).padStart(2, "0")), el("span", "", d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "")));
+    const mid = el("div", "mmid");
+    mid.append(el("div", "t", e.title), el("div", "m", [f.place, e.start ? e.start + (e.end ? "–" + e.end : "") : (e.turnos.length === 3 ? "dia todo" : e.turnos.map((t) => TLABEL[t].toLowerCase()).join(" + "))].filter(Boolean).join(" · ")));
+    const right = el("div", "mright");
+    right.append(el("b", "", BRL.format(f.amount)));
+    const tg = el("button", "paidbtn", f.paid ? "Recebido ✓" : "Marcar recebido"); tg.type = "button";
+    tg.setAttribute("aria-pressed", f.paid);
+    tg.onclick = async () => {
+      const nv = !f.paid; f.paid = nv; renderMoney();
+      const { error } = await S.sb.from("event_finance").update({ paid: nv }).eq("event_id", e.id);
+      if (error) { f.paid = !nv; renderMoney(); showToast(dbError(error)); }
+    };
+    right.append(tg);
+    row.append(left, mid, right);
+    ls.append(row);
+  }
+  M.append(ls);
+}
+
 /* ================= desenho ================= */
 function render() {
   const p = partner();
   $("v-mine").setAttribute("aria-pressed", S.view === "mine");
   $("v-partner").setAttribute("aria-pressed", S.view === "partner");
   $("v-shared").setAttribute("aria-pressed", S.view === "shared");
+  $("v-money").setAttribute("aria-pressed", S.view === "money");
+  const money = S.view === "money";
+  $("periods").hidden = money;
+  $("money").hidden = !money;
   $("v-partner").textContent = p ? nameOf(p.user_id) : "Convidar";
-  $("fab").hidden = S.view === "partner";
+  $("fab").hidden = S.view === "partner" || money;
   const otherSlot = p ? p.color : (slotOf(S.me) === "a" ? "b" : "a");
-  const k = S.view === "mine" ? slotOf(S.me) : S.view === "partner" ? otherSlot : "j";
+  const k = S.view === "mine" || money ? slotOf(S.me) : S.view === "partner" ? otherSlot : "j";
   const rs = document.documentElement.style;
   rs.setProperty("--accent", `var(--${k})`); rs.setProperty("--accent-soft", `var(--${k}-soft)`); rs.setProperty("--on-accent", `var(--on-${k})`);
   for (const [id, p2] of [["p-day", "day"], ["p-week", "week"], ["p-month", "month"]]) $(id).setAttribute("aria-pressed", S.period === p2);
-  $("mtitle").textContent = periodTitle();
-  $("main").dataset.period = S.period;
-  $("cal").hidden = S.period !== "month";
-  $("week").hidden = S.period !== "week";
-  $("panel").hidden = S.period === "week";
+  $("mtitle").textContent = money ? cap(S.cursor.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })) : periodTitle();
+  $("main").dataset.period = money ? "money" : S.period;
+  $("cal").hidden = money || S.period !== "month";
+  $("week").hidden = money || S.period !== "week";
+  $("panel").hidden = money || S.period === "week";
   renderWho(); renderLegend();
+  if (money) { $("legend").hidden = true; renderMoney(); return; }
   if (S.period === "month") renderGrid();
   if (S.period === "week") renderWeek();
   if (S.period !== "week") renderPanel();
@@ -273,7 +382,7 @@ function periodTitle() {
 }
 function setSel(ds) { S.sel = ds; const d = parse(ds); S.cursor = new Date(d.getFullYear(), d.getMonth(), 1); }
 function step(dir) {
-  if (S.period === "month") {
+  if (S.period === "month" || S.view === "money") {
     S.cursor = new Date(S.cursor.getFullYear(), S.cursor.getMonth() + dir, 1);
     const t = new Date();
     S.sel = ymd(S.cursor.getMonth() === t.getMonth() && S.cursor.getFullYear() === t.getFullYear() ? t : S.cursor);
@@ -440,6 +549,8 @@ function evButton(e) {
   if (e.turnos.length && e.turnos.length < 3 && (e.start || e.turnos.length > 1)) meta.push(e.turnos.map((t) => TLABEL[t]).join(" + "));
   if (e.together) meta.push("Juntos"); else if (S.view === "shared") meta.push(nameOf(e.owner));
   if (e.series) meta.push("↻ repete");
+  const fv = S.fin[e.id];
+  if (fv && e.owner === S.me) meta.push(BRL.format(fv.amount) + (fv.place ? " · " + fv.place : "") + (fv.paid ? " · recebido ✓" : ""));
   if (meta.length) body.append(el("div", "m", meta.join(" · ")));
   if (e.notes) body.append(el("div", "m", e.notes));
   b.append(when, dot, body);
@@ -649,6 +760,7 @@ $("f-start").addEventListener("change", autoTurno);
 $("f-end").addEventListener("change", autoTurno);
 
 let fColor = "azul", colorTouched = false;
+function syncFinBox() { $("f-finbox").hidden = $("f-j").checked || (!!S.editing && S.editing.owner !== S.me); }
 function renderColors() {
   // evento juntos é sempre amarelo: sem escolha de cor
   $("f-colorbox").hidden = $("f-j").checked;
@@ -663,6 +775,7 @@ function renderColors() {
     box.append(b);
   });
 }
+$("f-j").addEventListener("change", () => syncFinBox());
 $("f-j").addEventListener("change", () => {
   if (!colorTouched || $("f-j").checked) fColor = defaultColor($("f-j").checked, S.editing?.owner || S.me);
   if (!$("f-j").checked && fColor === "mel") fColor = defaultColor(false, S.editing?.owner || S.me);
@@ -675,6 +788,10 @@ $("f-title").addEventListener("input", () => {
   const prev = [...S.events].reverse().find((e) => e.title.toLowerCase() === t && e.owner === S.me && !e.together);
   fColor = prev ? colorKey(prev) : defaultColor($("f-j").checked, S.me);
   renderColors();
+  if (prev && S.fin[prev.id] && !$("f-valor").value && !$("f-local").value) {
+    $("f-valor").value = moneyInput(S.fin[prev.id].amount);
+    $("f-local").value = S.fin[prev.id].place;
+  }
 });
 
 /* ---------- conflitos de horário ---------- */
@@ -914,6 +1031,15 @@ function openForm(e) {
   colorTouched = false;
   fColor = e ? colorKey(e) : defaultColor($("f-j").checked, S.me);
   renderColors();
+  // valores (só nos meus compromissos, não nos juntos)
+  const fv = e ? S.fin[e.id] : null;
+  $("f-valor").value = fv ? moneyInput(fv.amount) : "";
+  $("f-local").value = fv ? fv.place : "";
+  $("f-pago").checked = !!(fv && fv.paid);
+  const places = new Map();
+  for (const x of Object.values(S.fin)) if (x.place) places.set(x.place, (places.get(x.place) || 0) + 1);
+  $("f-places").replaceChildren(...[...places.entries()].sort((a, b) => b[1] - a[1]).map(([pl]) => { const o = document.createElement("option"); o.value = pl; return o; }));
+  syncFinBox();
   updateRepUI();
   $("f-del").hidden = !e; resetDel();
   msg("f-err", "");
@@ -931,7 +1057,7 @@ function dbError(e) {
   const code = e?.code ? ` (código ${e.code})` : "";
   if (m.includes("fetch") || m.includes("network") || m.includes("load failed")) return "Sem conexão. Tente de novo quando a internet voltar.";
   // banco sem as colunas novas: falta rodar o schema.sql atualizado
-  if (e?.code === "PGRST204" || e?.code === "42703" || (m.includes("column") && (m.includes("schema cache") || m.includes("does not exist"))))
+  if (e?.code === "PGRST204" || e?.code === "PGRST205" || e?.code === "42P01" || e?.code === "42703" || (m.includes("column") && (m.includes("schema cache") || m.includes("does not exist"))))
     return "O banco do Don está desatualizado. No Supabase, rode de novo o arquivo supabase/schema.sql (SQL Editor) e tente outra vez." + code;
   if (e?.code === "42501" || m.includes("row-level")) return "Você não tem permissão para mudar esse compromisso." + code;
   if (m.includes("events_mel_only_juntos")) return "Amarelo é só para eventos juntos. Escolha outra cor." + code;
@@ -958,14 +1084,17 @@ $("form").addEventListener("submit", async (ev) => {
   const owner = S.editing ? S.editing.owner : S.me;
   body.color = body.together || fColor === "mel" || fColor === defaultColor(false, owner) ? null : fColor;
   $("f-save").disabled = true;
-  let res;
+  let res, finIds = [];
   const e0 = S.editing;
   const rule = currentRule();
+  const fin = body.together ? { amount: 0, place: "", paid: false } : finForm();
   if (e0 && ruleChanged()) {
     res = await saveWithNewRule(e0, body, rule);
+    finIds = res.finIds || [];
   } else if (e0 && (!e0.series || fScope === "one")) {
     res = await S.sb.from("events").update(body).eq("id", e0.id).select("id");
     if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
+    finIds = [e0.id];
   } else if (e0) {
     // série: muda os campos de todos; se a data mudou, desloca todos pelo mesmo número de dias
     const shift = Math.round((parse(date) - parse(e0.date)) / 864e5);
@@ -974,6 +1103,7 @@ $("form").addEventListener("submit", async (ev) => {
     if (fScope === "next") q = q.gte("date", e0.date);
     res = await q.select("id, date");
     if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
+    if (!res.error) finIds = res.data.map((r) => r.id);
     if (!res.error && shift) {
       for (const r of res.data) {
         const r2 = await S.sb.from("events").update({ date: ymd(addDays(parse(r.date), shift)) }).eq("id", r.id);
@@ -985,7 +1115,12 @@ $("form").addEventListener("submit", async (ev) => {
     if (!dates.length) { $("f-save").disabled = false; return msg("f-err", "Nenhuma data para criar. Ajuste a repetição.", true); }
     const series_id = dates.length > 1 ? newId() : null;
     // series_id e a regra só vão quando há repetição (assim, salvar um compromisso simples funciona mesmo em banco antigo)
-    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, ...(series_id ? { series_id, repeat_rule: rule } : {}) })));
+    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, ...(series_id ? { series_id, repeat_rule: rule } : {}) }))).select("id");
+    if (!res.error) finIds = (res.data || []).map((r) => r.id);
+  }
+  if (!res.error && finIds.length && !(e0 && e0.owner !== S.me)) {
+    const fr = await saveFinance(finIds, fin, e0 ? e0.id : null);
+    if (fr.error) res = fr;
   }
   $("f-save").disabled = false;
   if (res.error) return msg("f-err", dbError(res.error), true);
@@ -1005,15 +1140,17 @@ async function saveWithNewRule(e0, body, rule) {
     const r1 = await S.sb.from("events").update({ ...body, series_id: null, repeat_rule: null }).eq("id", e0.id).select("id");
     if (r1.error) return r1;
     const others = old.filter((x) => x.id !== e0.id).map((x) => x.id);
-    return others.length ? await S.sb.from("events").delete().in("id", others) : r1;
+    const r2 = others.length ? await S.sb.from("events").delete().in("id", others) : r1;
+    return r2.error ? r2 : { finIds: [e0.id] };
   }
   const dates = occurrences(regenStart());
   if (!dates.length) return { error: { message: "Nenhuma data para criar. Ajuste a repetição." } };
   const series_id = e0.series && fScope === "all" ? e0.series : newId();
-  const ins = await S.sb.from("events").insert(dates.map((d) => ({ ...fields, date: d, couple_id: S.couple, series_id, repeat_rule: rule })));
+  const ins = await S.sb.from("events").insert(dates.map((d) => ({ ...fields, date: d, couple_id: S.couple, series_id, repeat_rule: rule }))).select("id");
   if (ins.error) return ins;
   const ids = old.map((x) => x.id);
-  return ids.length ? await S.sb.from("events").delete().in("id", ids) : ins;
+  const del = ids.length ? await S.sb.from("events").delete().in("id", ids) : ins;
+  return del.error ? del : { finIds: (ins.data || []).map((r) => r.id) };
 }
 
 let delArmed = false, delTimer = null;
@@ -1136,6 +1273,7 @@ $("s-logout").onclick = async () => { closeSheets(); await removeThisDevice(); a
 $("v-mine").onclick = () => { S.view = "mine"; render(); };
 $("v-partner").onclick = () => { S.view = "partner"; render(); };
 $("v-shared").onclick = () => { S.view = "shared"; render(); };
+$("v-money").onclick = () => { S.view = "money"; render(); };
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);
 $("today").onclick = () => { setSel(ymd(new Date())); render(); };

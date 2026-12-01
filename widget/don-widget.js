@@ -16,8 +16,9 @@ const APP_URL = "https://erizzatto.github.io/Don/";
 
 const KC = "don.refresh_token";
 const COLORS = {
-  azul: "#3B82C4", rosa: "#E0607E", mel: "#E39A1E", verde: "#3E9B5A", roxo: "#8B6CC9",
-  laranja: "#E8743B", vermelho: "#D2433A", turquesa: "#1FA2A6", marrom: "#8A6A4F",
+  vermelho: "#D2433A", coral: "#EE6F5D", laranja: "#E8743B", lima: "#7BAA1E", verde: "#3E9B5A", menta: "#2EAF8A",
+  turquesa: "#1FA2A6", celeste: "#3BA6DE", azul: "#3B82C4", indigo: "#5563C9", roxo: "#8B6CC9", lilas: "#B07CD8",
+  rosa: "#E0607E", magenta: "#C4478F", marrom: "#8A6A4F", grafite: "#5F6670", mel: "#E39A1E",
 };
 const SLOT = { a: "azul", b: "rosa" };
 const TLABEL = { m: "manhã", t: "tarde", n: "noite" };
