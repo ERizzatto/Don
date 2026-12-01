@@ -11,7 +11,7 @@
 // ======== preencha com os mesmos dados do config.js ========
 const SUPABASE_URL = "https://bljvkittglswhdesgedx.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_8dwC5z4cDcVQz8DbsIbR0w_-lF0CC5l";
-const APP_URL = "https://erizzatto.github.io/don/";
+const APP_URL = "https://erizzatto.github.io/Don/";
 // ===========================================================
 
 const KC = "don.refresh_token";
