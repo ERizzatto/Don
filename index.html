@@ -119,14 +119,37 @@
   <form class="box" id="form" novalidate>
     <h3 id="ftitle">Novo compromisso</h3>
     <label class="f">O quê<input id="f-title" maxlength="80" placeholder="Ex.: Plantão, academia, jantar"></label>
-    <div class="row">
+    <div class="row row-date">
       <label class="f">Data<input id="f-date" type="date"></label>
-      <label class="f">Repetir<select id="f-rep">
-        <option value="1">Não repete</option>
-        <option value="4">Toda semana (4x)</option>
-        <option value="8">Toda semana (8x)</option>
-        <option value="12">Toda semana (12x)</option>
+      <label class="f" id="f-replabel">Repetir<select id="f-rep">
+        <option value="none">Não repete</option>
+        <option value="daily">Todo dia</option>
+        <option value="weekly">Dias da semana</option>
+        <option value="biweekly">Quinzenal</option>
+        <option value="monthly">Todo mês</option>
       </select></label>
+    </div>
+    <div class="repbox" id="f-repbox" hidden>
+      <div class="f" id="f-wdbox">Nos dias
+        <div class="wdays" id="f-wdays" role="group" aria-label="Dias da semana">
+          <button type="button" data-d="0" aria-label="Domingo">D</button>
+          <button type="button" data-d="1" aria-label="Segunda">S</button>
+          <button type="button" data-d="2" aria-label="Terça">T</button>
+          <button type="button" data-d="3" aria-label="Quarta">Q</button>
+          <button type="button" data-d="4" aria-label="Quinta">Q</button>
+          <button type="button" data-d="5" aria-label="Sexta">S</button>
+          <button type="button" data-d="6" aria-label="Sábado">S</button>
+        </div>
+      </div>
+      <div class="row">
+        <label class="f">Termina<select id="f-endmode">
+          <option value="date">Numa data</option>
+          <option value="count">Após X vezes</option>
+        </select></label>
+        <label class="f" id="f-untilbox">Até<input id="f-until" type="date"></label>
+        <label class="f" id="f-countbox" hidden>Quantas vezes<input id="f-count" type="number" min="1" max="200" value="10" inputmode="numeric"></label>
+      </div>
+      <p class="repsum" id="f-repsum"></p>
     </div>
     <div class="f">Turno
       <div class="turnos" id="f-turnos">
@@ -146,6 +169,13 @@
     <label class="check"><input type="checkbox" id="f-j"> Evento juntos (aparece para os dois)</label>
     <div class="conflict" id="f-conflict" role="status" hidden></div>
     <label class="f">Observação<textarea id="f-notes" rows="2" maxlength="300"></textarea></label>
+    <div class="f" id="f-scopebox" hidden>Este compromisso se repete. Aplicar a:
+      <div class="seg seg-sm scope" id="f-scope" role="radiogroup" aria-label="Aplicar a">
+        <button type="button" data-s="one" aria-pressed="true">Só este</button>
+        <button type="button" data-s="next" aria-pressed="false">Este e os próximos</button>
+        <button type="button" data-s="all" aria-pressed="false">Todos</button>
+      </div>
+    </div>
     <div class="msg" id="f-err" hidden></div>
     <div class="actions">
       <button type="button" class="btn del" id="f-del" hidden>Excluir</button>

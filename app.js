@@ -147,6 +147,7 @@ function norm(r) {
     id: r.id, owner: r.owner_id, together: r.together, title: r.title, date: r.date,
     turnos: r.turnos || [], start: (r.start_time || "").slice(0, 5), end: (r.end_time || "").slice(0, 5), notes: r.notes || "",
     color: r.color || null,
+    series: r.series_id || null,
   };
 }
 let loading = null;
@@ -392,6 +393,7 @@ function evButton(e) {
   if (e.start) meta.push(e.start + (e.end ? "–" + e.end : ""));
   if (e.turnos.length === 3) meta.push("Dia todo"); else if (e.turnos.length) meta.push(e.turnos.map((t) => TLABEL[t]).join(" + "));
   if (e.together) meta.push("Juntos"); else if (S.view === "shared") meta.push(nameOf(e.owner));
+  if (e.series) meta.push("↻ repete");
   body.append(el("div", "m", meta.join(" · ")));
   if (e.notes) body.append(el("div", "m", e.notes));
   b.append(dot, body);
@@ -535,9 +537,8 @@ function overlaps(a, b) {
 function formCandidates() {
   const date = $("f-date").value;
   if (!date) return [];
-  const reps = S.editing ? 1 : Number($("f-rep").value) || 1;
   const base = { turnos: TURNOS.map(([k]) => k).filter((k) => fTurnos.has(k)), start: $("f-start").value || "", end: $("f-end").value || "" };
-  return Array.from({ length: reps }, (_, i) => ({ ...base, date: ymd(addDays(parse(date), 7 * i)) }));
+  return occurrences().map((d) => ({ ...base, date: d }));
 }
 function findConflicts() {
   const together = $("f-j").checked;
@@ -575,7 +576,98 @@ function showConflicts() {
   if (list.length > 6) ul.append(el("li", "", `e mais ${list.length - 6}`));
   box.append(ul);
 }
-for (const id of ["f-date", "f-start", "f-end", "f-rep", "f-j"]) $(id).addEventListener("change", () => showConflicts());
+for (const id of ["f-start", "f-end", "f-j"]) $(id).addEventListener("change", () => showConflicts());
+
+/* ---------- repetição ---------- */
+const MAX_OCC = 200;
+// identificador da série (UUID v4)
+function newId() {
+  if (crypto.randomUUID) { try { return crypto.randomUUID(); } catch {} }
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 15) | 64; b[8] = (b[8] & 63) | 128;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+}
+const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, d.getDate());
+const shortDate = (s) => parse(s).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+let fWdays = new Set(), fWdaysTouched = false, fScope = "one";
+
+// datas que serão criadas, conforme "Repetir" e "Termina"
+function occurrences() {
+  const start = $("f-date").value;
+  if (!start) return [];
+  const mode = $("f-rep").value;
+  if (S.editing || mode === "none") return [start];
+  const s = parse(start);
+  const byCount = $("f-endmode").value === "count";
+  const count = Math.min(MAX_OCC, Math.max(1, Math.floor(Number($("f-count").value)) || 1));
+  const until = $("f-until").value ? parse($("f-until").value) : addMonths(s, 3);
+  const out = [];
+  const finished = (d) => (byCount ? out.length >= count : d > until) || out.length >= MAX_OCC;
+  if (mode === "monthly") {
+    // mesmo dia todo mês; em meses mais curtos (ex.: dia 31), cai no último dia do mês
+    for (let i = 0; i < 400; i++) {
+      const y = s.getFullYear(), m = s.getMonth() + i;
+      const d = new Date(y, m, Math.min(s.getDate(), new Date(y, m + 1, 0).getDate()));
+      if (finished(d)) break;
+      out.push(ymd(d));
+    }
+  } else {
+    const stepDays = mode === "biweekly" ? 14 : 1;
+    const days = fWdays.size ? fWdays : new Set([s.getDay()]);
+    for (let d = new Date(s), i = 0; i < 3000; d = addDays(d, stepDays), i++) {
+      if (finished(d)) break;
+      if (mode === "weekly" && !days.has(d.getDay())) continue;
+      out.push(ymd(d));
+    }
+  }
+  return out;
+}
+function syncWdays() {
+  document.querySelectorAll("#f-wdays button").forEach((b) => b.setAttribute("aria-pressed", fWdays.has(Number(b.dataset.d))));
+}
+function updateRepUI() {
+  const mode = $("f-rep").value, editing = !!S.editing;
+  $("f-replabel").hidden = editing;
+  $("f-repbox").hidden = editing || mode === "none";
+  $("f-wdbox").hidden = mode !== "weekly";
+  const byCount = $("f-endmode").value === "count";
+  $("f-untilbox").hidden = byCount;
+  $("f-countbox").hidden = !byCount;
+  if (!editing && mode !== "none") {
+    const occ = occurrences();
+    $("f-repsum").textContent = !occ.length ? "Nenhuma data nesse intervalo. Ajuste o fim ou os dias."
+      : occ.length === 1 ? "Vai criar 1 compromisso, em " + shortDate(occ[0]) + "."
+      : `Vai criar ${occ.length} compromissos, de ${shortDate(occ[0])} a ${shortDate(occ[occ.length - 1])}` + (occ.length >= MAX_OCC ? " (máximo de 200 de uma vez)." : ".");
+  }
+  showConflicts();
+}
+document.querySelectorAll("#f-wdays button").forEach((b) => (b.onclick = () => {
+  const d = Number(b.dataset.d);
+  if (fWdays.has(d) && fWdays.size === 1) return; // pelo menos um dia
+  if (fWdays.has(d)) fWdays.delete(d); else fWdays.add(d);
+  fWdaysTouched = true; syncWdays(); updateRepUI();
+}));
+$("f-date").addEventListener("change", () => {
+  const v = $("f-date").value;
+  if (v) {
+    if (!fWdaysTouched) { fWdays = new Set([parse(v).getDay()]); syncWdays(); }
+    if (!$("f-until").value || $("f-until").value < v) $("f-until").value = ymd(addMonths(parse(v), 3));
+  }
+  updateRepUI();
+});
+for (const id of ["f-rep", "f-endmode", "f-until", "f-count"]) { $(id).addEventListener("change", updateRepUI); $(id).addEventListener("input", updateRepUI); }
+function setScope(sc) {
+  fScope = sc;
+  document.querySelectorAll("#f-scope button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === sc));
+  resetDel();
+}
+document.querySelectorAll("#f-scope button").forEach((b) => (b.onclick = () => setScope(b.dataset.s)));
+// quantos compromissos a ação atinge
+function scopeEvents(e) {
+  if (!e.series || fScope === "one") return [e];
+  return S.events.filter((x) => x.series === e.series && (fScope === "all" || x.date >= e.date));
+}
 
 function openForm(e) {
   S.editing = e || null;
@@ -587,12 +679,18 @@ function openForm(e) {
   $("f-notes").value = e?.notes || "";
   $("f-j").checked = e ? e.together : S.view === "shared";
   $("f-j").disabled = !!e && e.owner !== S.me;   // só o dono pode tirar o "juntos"
-  $("f-rep").value = "1"; $("f-rep").disabled = !!e;
+  $("f-rep").value = "none";
+  $("f-endmode").value = "date";
+  $("f-count").value = "10";
+  $("f-until").value = ymd(addMonths(parse($("f-date").value), 3));
+  fWdays = new Set([parse($("f-date").value).getDay()]); fWdaysTouched = false; syncWdays();
+  $("f-scopebox").hidden = !(e && e.series);
+  setScope("one");
   fTurnos = new Set(e?.turnos || []); syncTurnos();
   colorTouched = false;
   fColor = e ? colorKey(e) : defaultColor($("f-j").checked, S.me);
   renderColors();
-  showConflicts();
+  updateRepUI();
   $("f-del").hidden = !e; resetDel();
   msg("f-err", "");
   $("sheet").hidden = false;
@@ -631,13 +729,29 @@ $("form").addEventListener("submit", async (ev) => {
   body.color = body.together || fColor === "mel" || fColor === defaultColor(false, owner) ? null : fColor;
   $("f-save").disabled = true;
   let res;
-  if (S.editing) {
-    res = await S.sb.from("events").update(body).eq("id", S.editing.id).select("id");
+  const e0 = S.editing;
+  if (e0 && (!e0.series || fScope === "one")) {
+    res = await S.sb.from("events").update(body).eq("id", e0.id).select("id");
     if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
+  } else if (e0) {
+    // série: muda os campos de todos; se a data mudou, desloca todos pelo mesmo número de dias
+    const shift = Math.round((parse(date) - parse(e0.date)) / 864e5);
+    const fields = { ...body }; delete fields.date;
+    let q = S.sb.from("events").update(fields).eq("series_id", e0.series);
+    if (fScope === "next") q = q.gte("date", e0.date);
+    res = await q.select("id, date");
+    if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
+    if (!res.error && shift) {
+      for (const r of res.data) {
+        const r2 = await S.sb.from("events").update({ date: ymd(addDays(parse(r.date), shift)) }).eq("id", r.id);
+        if (r2.error) { res = r2; break; }
+      }
+    }
   } else {
-    const reps = Number($("f-rep").value) || 1;
-    const rows = Array.from({ length: reps }, (_, i) => ({ ...body, couple_id: S.couple, date: ymd(addDays(parse(date), 7 * i)) }));
-    res = await S.sb.from("events").insert(rows);
+    const dates = occurrences();
+    if (!dates.length) { $("f-save").disabled = false; return msg("f-err", "Nenhuma data para criar. Ajuste a repetição.", true); }
+    const series_id = dates.length > 1 ? newId() : null;
+    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, series_id })));
   }
   $("f-save").disabled = false;
   if (res.error) return msg("f-err", dbError(res.error), true);
@@ -650,9 +764,13 @@ $("form").addEventListener("submit", async (ev) => {
 let delArmed = false, delTimer = null;
 function resetDel() { delArmed = false; clearTimeout(delTimer); $("f-del").textContent = "Excluir"; }
 $("f-del").onclick = async () => {
-  if (!delArmed) { delArmed = true; $("f-del").textContent = "Toque de novo para excluir"; delTimer = setTimeout(resetDel, 3000); return; }
+  const e = S.editing, n = scopeEvents(e).length;
+  if (!delArmed) { delArmed = true; $("f-del").textContent = n > 1 ? `Toque de novo para excluir ${n}` : "Toque de novo para excluir"; delTimer = setTimeout(resetDel, 3000); return; }
   resetDel();
-  const { error } = await S.sb.from("events").delete().eq("id", S.editing.id);
+  let q = S.sb.from("events").delete();
+  if (!e.series || fScope === "one") q = q.eq("id", e.id);
+  else { q = q.eq("series_id", e.series); if (fScope === "next") q = q.gte("date", e.date); }
+  const { error } = await q;
   if (error) return msg("f-err", dbError(error), true);
   closeSheets(); loadAll();
 };

@@ -110,6 +110,10 @@ create policy events_delete on public.events for delete to authenticated
 -- updated_at automático
 alter table public.events add column if not exists updated_by uuid references auth.users(id) on delete set null;
 
+-- compromissos que se repetem compartilham o mesmo series_id (para editar/apagar a série)
+alter table public.events add column if not exists series_id uuid;
+create index if not exists events_series on public.events (series_id) where series_id is not null;
+
 -- updated_at e "quem mexeu por último" são preenchidos pelo banco, nunca pelo app
 create or replace function public.touch_updated_at()
 returns trigger language plpgsql set search_path = '' as $$

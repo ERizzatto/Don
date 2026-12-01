@@ -138,7 +138,7 @@ header.top h1{font-family:var(--display);font-weight:700;font-size:1.6rem;margin
 .box h3{font-family:var(--display);font-weight:600;margin:0;font-size:1.25rem}
 .f{display:flex;flex-direction:column;gap:5px;font-size:.82rem;color:var(--muted);font-weight:500}
 .f input,.f textarea,.f select{border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:10px;width:100%;min-width:0;color:var(--ink)}
-.row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .turnos{display:flex;gap:6px;flex-wrap:wrap}
 .turnos button{border:1px solid var(--line);background:var(--bg);border-radius:999px;padding:8px 14px;font-size:.9rem;color:var(--ink)}
 .turnos button[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
@@ -227,3 +227,16 @@ input[type="date"],input[type="time"]{-webkit-appearance:none;appearance:none;mi
 .conflict li{display:flex;gap:8px;align-items:baseline;overflow-wrap:anywhere}
 .conflict li i{width:8px;height:8px;border-radius:50%;background:var(--c);flex:none;transform:translateY(-1px)}
 .sw-a{background:var(--a)}.sw-b{background:var(--b)}
+
+/* repetição */
+.repbox{display:flex;flex-direction:column;gap:12px;padding:12px;border-radius:12px;background:var(--sunk)}
+.repbox .f input,.repbox .f select{background:var(--surface)}
+.wdays{display:flex;gap:5px;flex-wrap:wrap}
+.wdays button{width:34px;height:34px;border-radius:50%;border:1px solid var(--line);background:var(--surface);color:var(--ink);font-weight:600;font-size:.9rem}
+.wdays button[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.repsum{margin:0;font-size:.88rem;color:var(--ink);font-weight:500}
+.scope{display:flex;width:100%}
+.scope button{flex:1;padding:8px 6px;font-size:.84rem}
+@media (max-width:430px){.row-date{grid-template-columns:minmax(0,1fr)}}
+.repbox .row{grid-template-columns:minmax(0,1fr)}
+@media (max-width:374px){.wdays{gap:4px}.wdays button{width:30px;height:30px;font-size:.82rem}}
