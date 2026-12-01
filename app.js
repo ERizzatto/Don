@@ -44,7 +44,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v12";
+const APP_VERSION = "v13";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -716,10 +716,16 @@ $("fab").onclick = () => openForm(null);
 
 function dbError(e) {
   const m = (e?.message || "").toLowerCase();
-  if (m.includes("fetch") || m.includes("network")) return "Sem conexão. Tente de novo quando a internet voltar.";
-  if (e?.code === "42501" || m.includes("row-level")) return "Você não tem permissão para mudar esse compromisso.";
-  if (m.includes("check constraint")) return "Algum campo está grande demais.";
-  return "Não foi possível salvar agora. Tente de novo.";
+  const code = e?.code ? ` (código ${e.code})` : "";
+  if (m.includes("fetch") || m.includes("network") || m.includes("load failed")) return "Sem conexão. Tente de novo quando a internet voltar.";
+  // banco sem as colunas novas: falta rodar o schema.sql atualizado
+  if (e?.code === "PGRST204" || e?.code === "42703" || (m.includes("column") && (m.includes("schema cache") || m.includes("does not exist"))))
+    return "O banco do Don está desatualizado. No Supabase, rode de novo o arquivo supabase/schema.sql (SQL Editor) e tente outra vez." + code;
+  if (e?.code === "42501" || m.includes("row-level")) return "Você não tem permissão para mudar esse compromisso." + code;
+  if (m.includes("events_mel_only_juntos")) return "Amarelo é só para eventos juntos. Escolha outra cor." + code;
+  if (m.includes("check constraint")) return "Algum campo está grande demais ou inválido." + code;
+  if (m.includes("jwt") || e?.status === 401) return "Sua sessão expirou. Saia (⚙︎ Ajustes → Sair) e entre de novo." + code;
+  return "Não foi possível salvar: " + (e?.message || "erro desconhecido") + code;
 }
 
 $("form").addEventListener("submit", async (ev) => {
@@ -763,7 +769,8 @@ $("form").addEventListener("submit", async (ev) => {
     const dates = occurrences();
     if (!dates.length) { $("f-save").disabled = false; return msg("f-err", "Nenhuma data para criar. Ajuste a repetição.", true); }
     const series_id = dates.length > 1 ? newId() : null;
-    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, series_id })));
+    // series_id só vai quando há repetição (assim, salvar um compromisso simples funciona mesmo em banco antigo)
+    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, ...(series_id ? { series_id } : {}) })));
   }
   $("f-save").disabled = false;
   if (res.error) return msg("f-err", dbError(res.error), true);
