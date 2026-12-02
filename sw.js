@@ -1,6 +1,6 @@
 // Service worker: guarda os arquivos do app para abrir rápido e funcionar como app instalado.
 // Os dados (Supabase) nunca passam pelo cache.
-const VERSION = "v20";
+const VERSION = "v21";
 const SHELL = [
   "./", "./index.html", "./style.css", "./app.js", "./config.js",
   "./vendor/supabase.js", "./manifest.webmanifest",

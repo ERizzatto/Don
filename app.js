@@ -46,7 +46,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v20";
+const APP_VERSION = "v21";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -340,15 +340,15 @@ function render() {
   const p = partner();
   $("v-mine").setAttribute("aria-pressed", S.view === "mine");
   $("v-partner").setAttribute("aria-pressed", S.view === "partner");
-  $("v-shared").setAttribute("aria-pressed", S.view === "shared");
   $("v-money").setAttribute("aria-pressed", S.view === "money");
   const money = S.view === "money";
   $("periods").hidden = money;
   $("money").hidden = !money;
   $("v-partner").textContent = p ? nameOf(p.user_id) : "Convidar";
-  $("fab").hidden = S.view === "partner" || money;
+  // na aba da outra pessoa, o "+" cria evento juntos (é o único jeito de pôr algo no calendário dela)
+  $("fab").hidden = money || (S.view === "partner" && !p);
   const otherSlot = p ? p.color : (slotOf(S.me) === "a" ? "b" : "a");
-  const k = S.view === "mine" || money ? slotOf(S.me) : S.view === "partner" ? otherSlot : "j";
+  const k = S.view === "partner" ? otherSlot : slotOf(S.me);
   const rs = document.documentElement.style;
   rs.setProperty("--accent", `var(--${k})`); rs.setProperty("--accent-soft", `var(--${k}-soft)`); rs.setProperty("--on-accent", `var(--on-${k})`);
   for (const [id, p2] of [["p-day", "day"], ["p-week", "week"], ["p-month", "month"]]) $(id).setAttribute("aria-pressed", S.period === p2);
@@ -397,9 +397,9 @@ function setPeriod(p) {
 
 // itens do dia conforme a aba
 function itemsFor(ds) {
-  if (S.view === "mine") return onDate(mine(), ds).sort(sortEv);
-  if (S.view === "partner") return onDate(theirs(), ds).sort(sortEv);
-  return onDate(juntos(), ds).sort(sortEv);
+  // cada calendário mostra os compromissos da pessoa e os eventos juntos
+  if (S.view === "partner") return onDate([...theirs(), ...juntos()], ds).sort(sortEv);
+  return onDate([...mine(), ...juntos()], ds).sort(sortEv);
 }
 function busyLine(ds) {
   const p = partner();
@@ -596,7 +596,7 @@ function renderGrid() {
   const B = S.members.find((m) => m.color === "b")?.user_id;
   const evA = S.events.filter((e) => !e.together && e.owner === A);
   const evB = S.events.filter((e) => !e.together && e.owner === B);
-  const J = juntos(), M = S.view === "partner" ? theirs() : mine();
+  const J = juntos(), M = [...(S.view === "partner" ? theirs() : mine()), ...J];
   for (let i = 0; i < 42; i++) {
     const d = addDays(start, i); const ds = ymd(d);
     if (i === 35 && d.getMonth() !== first.getMonth()) break;
@@ -801,9 +801,9 @@ function renderPanel() {
   if (S.view === "partner" && !partner()) { P.append(inviteCard()); return; }
   if (S.view !== "shared") {
     const isMine = S.view === "mine";
-    P.append(el("div", "sub", isMine ? "Seus compromissos" : "Compromissos de " + nameOf(partner().user_id) + " · só para ver"));
+    P.append(el("div", "sub", isMine ? "Seus compromissos e os eventos juntos" : "Compromissos de " + nameOf(partner().user_id) + " (só para ver) e os eventos juntos"));
     const list = el("div", "tlist");
-    const items = onDate(isMine ? mine() : theirs(), S.sel).sort(sortEv);
+    const items = onDate([...(isMine ? mine() : theirs()), ...juntos()], S.sel).sort(sortEv);
     if (!items.length) list.append(el("p", "empty", isMine ? "Nada marcado. Toque em “+ Compromisso” para adicionar." : "Nada marcado neste dia."));
     else if (S.period === "day") {
       // visão Dia: organizada por turno
@@ -1136,7 +1136,7 @@ function openForm(e) {
   $("f-start").value = e?.start || "";
   $("f-end").value = e?.end || "";
   $("f-notes").value = e?.notes || "";
-  $("f-j").checked = e ? e.together : S.view === "shared";
+  $("f-j").checked = e ? e.together : S.view === "partner";
   $("f-j").disabled = !!e && e.owner !== S.me;   // só o dono pode tirar o "juntos"
   const rule0 = e ? (e.series ? (e.rule || inferRule(seriesOf(e))) : null) : null;
   applyRuleToForm(rule0, $("f-date").value);
@@ -1388,7 +1388,6 @@ $("s-logout").onclick = async () => { closeSheets(); await removeThisDevice(); a
 /* ================= navegação ================= */
 $("v-mine").onclick = () => { S.view = "mine"; render(); };
 $("v-partner").onclick = () => { S.view = "partner"; render(); };
-$("v-shared").onclick = () => { S.view = "shared"; render(); };
 $("v-money").onclick = () => { S.view = "money"; render(); };
 $("prev").onclick = () => step(-1);
 $("next").onclick = () => step(1);

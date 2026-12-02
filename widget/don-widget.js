@@ -6,9 +6,9 @@
 //   • nos tamanhos maiores, também os próximos dias.
 //
 // Parâmetro do widget (segure o widget → Editar widget → Parameter):
-//   (vazio) ou meus → seus compromissos
-//   outro           → compromissos da outra pessoa
-//   juntos          → eventos juntos
+//   (vazio) ou meus → seus compromissos e os eventos juntos
+//   outro           → compromissos da outra pessoa e os eventos juntos
+//   juntos          → só os eventos juntos
 //
 // Segurança: sua senha NÃO fica guardada. Só um código de acesso renovável, no Keychain do iPhone.
 
@@ -129,9 +129,9 @@ async function load(s) {
   let list, title, accent;
   if (view.startsWith("ju")) { list = events.filter((x) => x.together); title = "Juntos"; accent = COLORS.mel; }
   else if (view.startsWith("o") || view.startsWith("del") || view === "mo" || view === "mô") {
-    list = other ? events.filter((x) => !x.together && x.owner_id === other.user_id) : [];
+    list = events.filter((x) => x.together || (other && x.owner_id === other.user_id));
     title = other ? (other.nickname || "Outra pessoa") : "Outra pessoa"; accent = COLORS[SLOT[other ? other.color : "b"]];
-  } else { list = events.filter((x) => !x.together && x.owner_id === me); title = "Meus"; accent = COLORS[SLOT[mine.color]]; }
+  } else { list = events.filter((x) => x.together || x.owner_id === me); title = "Meus"; accent = COLORS[SLOT[mine.color]]; }
   const colorOf = (x) => COLORS[x.color] || (x.together ? COLORS.mel : COLORS[SLOT[(members.find((p) => p.user_id === x.owner_id) || {}).color || "a"]]);
 
   list.sort((a, b) => a.date.localeCompare(b.date) || startKey(a) - startKey(b));
