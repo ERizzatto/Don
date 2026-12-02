@@ -5,5 +5,5 @@ window.APP_CONFIG = {
   SUPABASE_URL: "https://bljvkittglswhdesgedx.supabase.co",
   SUPABASE_ANON_KEY: "sb_publishable_8dwC5z4cDcVQz8DbsIbR0w_-lF0CC5l",
   // Notificações (opcional): a chave PÚBLICA gerada em gerar-chaves.html. Deixe vazio para não usar.
-  VAPID_PUBLIC_KEY: "",
+  VAPID_PUBLIC_KEY: "BIcXb20II4cMeonKSnI7-RKbOAFA-VrjrwXxXEhUfgf1Zx7EqWhiyWRfBck6UBmF1BVyV4-BBIekje2kPL9n5YI",
 };
