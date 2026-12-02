@@ -207,7 +207,7 @@ export function planNotifications({ members, events, now }) {
         if (left > 0 && left <= m.remind_minutes) {
           out.push({
             user_id: m.user_id,
-            key: `lembrete:${e.id}:${e.date}:${hm(e.start_time)}:${m.remind_minutes}`,
+            key: `lembrete:${e.id}:${e.date}:${hm(e.start_time)}`,
             message: { title: `${e.title} ${inMinutes(left)}`, body: [when(e), e.together ? "juntos" : "", e.notes].filter(Boolean).join(" · "), tag: "lembrete-" + e.id },
           });
         }

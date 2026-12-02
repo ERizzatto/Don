@@ -242,7 +242,13 @@ begin
   if char_length(p_endpoint) > 1000 or p_endpoint !~ '^https://([a-z0-9-]+\.)*(push\.apple\.com|fcm\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com)/' then
     raise exception 'invalid_endpoint';
   end if;
-  delete from public.push_subscriptions where endpoint = p_endpoint;
+  -- só substitui um registro do mesmo endereço se for da própria pessoa ou do mesmo aparelho
+  -- (as mesmas chaves): quem só conhece o endereço não consegue "roubar" as notificações de outra pessoa
+  delete from public.push_subscriptions
+   where endpoint = p_endpoint and (user_id = v_uid or (p256dh = p_p256dh and auth = p_auth));
+  if exists (select 1 from public.push_subscriptions where endpoint = p_endpoint) then
+    raise exception 'endpoint_in_use';
+  end if;
   insert into public.push_subscriptions (endpoint, user_id, p256dh, auth) values (p_endpoint, v_uid, p_p256dh, p_auth);
   -- no máximo 5 aparelhos por pessoa
   delete from public.push_subscriptions
@@ -284,3 +290,10 @@ grant select, insert, update, delete on
   public.couples, public.members, public.events,
   public.push_subscriptions, public.sent_notifications, public.event_finance
 to service_role;
+
+-- tempo real dos valores (marcar "recebido" num aparelho aparece no outro)
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    begin alter publication supabase_realtime add table public.event_finance; exception when duplicate_object then null; end;
+  end if;
+end $$;

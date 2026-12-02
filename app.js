@@ -46,7 +46,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v22";
+const APP_VERSION = "v23";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -61,6 +61,7 @@ if ("serviceWorker" in navigator) {
 }
 
 S.sb.auth.onAuthStateChange((_ev, session) => {
+  S.token = session?.access_token || null; // usado pelo apagar de último instante (flushDeletes)
   const uid = session?.user?.id || null;
   if (uid === S.me) return;
   S.me = uid; S.email = session?.user?.email || "";
@@ -165,9 +166,10 @@ function norm(r) {
     rule: r.repeat_rule || null,
   };
 }
-let loading = null;
+let loading = null, reloadAgain = false;
 async function loadAll() {
-  if (loading) return loading;
+  // já carregando: os dados que estão vindo podem ser de antes de uma mudança; carrega de novo ao terminar
+  if (loading) { reloadAgain = true; return loading; }
   loading = (async () => {
     const [m, c, e, f] = await Promise.all([
       S.sb.from("members").select("user_id, nickname, color, remind_minutes, morning_summary, notify_juntos").order("color"),
@@ -183,7 +185,10 @@ async function loadAll() {
     if (!c.error) S.invite = c.data?.invite_code || null;
     if (!e.error) S.events = e.data.map(norm).filter((x) => !pendingDel.has(x.id));
     render();
-  })().finally(() => { loading = null; });
+  })().finally(() => {
+    loading = null;
+    if (reloadAgain) { reloadAgain = false; loadAll(); }
+  });
   return loading;
 }
 let reloadTimer = null;
@@ -193,6 +198,7 @@ function subscribe() {
   S.channel = S.sb.channel("casal-" + S.couple)
     .on("postgres_changes", { event: "*", schema: "public", table: "events", filter: "couple_id=eq." + S.couple }, scheduleReload)
     .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: "couple_id=eq." + S.couple }, scheduleReload)
+    .on("postgres_changes", { event: "*", schema: "public", table: "event_finance" }, scheduleReload)
     .subscribe();
 }
 function teardown() {
@@ -223,7 +229,6 @@ const mine = () => S.events.filter((e) => !e.together && e.owner === S.me);
 const theirs = () => { const p = partner(); return p ? S.events.filter((e) => !e.together && e.owner === p.user_id) : []; };
 const juntos = () => S.events.filter((e) => e.together);
 const onDate = (list, date) => list.filter((e) => e.date === date);
-const busy = (list, date, t) => onDate(list, date).some((e) => e.turnos.includes(t));
 // ordem cronológica: horário de início; sem horário, pelo início do turno; "dia todo" primeiro; sem nada, por último
 const TURNO_START = { m: 360, t: 720, n: 1080 };
 function startKey(e) {
@@ -250,7 +255,7 @@ function parseMoney(v) {
 const moneyInput = (n) => (n ? n.toFixed(2).replace(".", ",") : "");
 function finForm() { return { amount: parseMoney($("f-valor").value), place: $("f-local").value.trim().slice(0, 60), paid: $("f-pago").checked }; }
 // grava (ou apaga) os valores de vários compromissos; quem não tinha valor e continua sem não gera nenhuma chamada
-async function saveFinance(ids, f, editedId) {
+async function saveFinance(ids, f, editedId, paidById = {}) {
   ids = ids.filter(Boolean);
   if (!ids.length) return {};
   const empty = !f.amount && !f.place;
@@ -258,7 +263,7 @@ async function saveFinance(ids, f, editedId) {
   if (empty) return had.length ? await S.sb.from("event_finance").delete().in("event_id", had) : {};
   const rows = ids.map((id) => ({
     event_id: id, amount: f.amount, place: f.place,
-    paid: id === editedId ? f.paid : (S.fin[id] ? S.fin[id].paid : (ids.length === 1 ? f.paid : false)),
+    paid: id in paidById ? paidById[id] : id === editedId ? f.paid : (S.fin[id] ? S.fin[id].paid : (ids.length === 1 ? f.paid : false)),
   }));
   return await S.sb.from("event_finance").upsert(rows, { onConflict: "event_id" });
 }
@@ -357,8 +362,8 @@ function render() {
   $("cal").hidden = money || S.period !== "month";
   $("week").hidden = money || S.period !== "week";
   $("panel").hidden = money || S.period === "week";
-  renderWho(); renderLegend();
-  if (money) { $("legend").hidden = true; renderMoney(); return; }
+  renderWho();
+  if (money) { renderMoney(); return; }
   if (S.period === "month") renderGrid();
   if (S.period === "week") renderWeek();
   if (S.period !== "week") renderPanel();
@@ -400,15 +405,6 @@ function itemsFor(ds) {
   // cada calendário mostra os compromissos da pessoa e os eventos juntos
   if (S.view === "partner") return onDate([...theirs(), ...juntos()], ds).sort(sortEv);
   return onDate([...mine(), ...juntos()], ds).sort(sortEv);
-}
-function busyLine(ds) {
-  const p = partner();
-  const who = [[S.me, mine()], ...(p ? [[p.user_id, theirs()]] : [])].map(([u, list]) => {
-    const ts = TURNOS.filter(([k]) => busy(list, ds, k)).map(([, l]) => l.toLowerCase());
-    return ts.length ? nameOf(u) + ": " + (ts.length === 3 ? "dia todo" : ts.join(", ")) : null;
-  }).filter(Boolean);
-  const free = p ? TURNOS.filter(([k]) => !busy(mine(), ds, k) && !busy(theirs(), ds, k) && !busy(juntos(), ds, k)).map(([, l]) => l.toLowerCase()) : [];
-  return { who, free };
 }
 
 // cartão de convite: aparece na aba da outra pessoa enquanto ela não entrou
@@ -463,15 +459,9 @@ function renderWeek() {
   const a = weekStart(S.sel), todayS = ymd(new Date());
   const days = Array.from({ length: 7 }, (_, i) => { const d = addDays(a, i); return { d, ds: ymd(d) }; });
   const HH = 44; // altura de uma hora, em px
-  // o que entra em cada dia: a aba atual; em "Juntos", também os compromissos de cada um, apagadinhos
-  const dayItems = (ds) => {
-    const main = itemsFor(ds).map((e) => ({ e, ghost: false }));
-    if (S.view !== "shared") return main;
-    return main.concat([...onDate(mine(), ds), ...onDate(theirs(), ds)].map((e) => ({ e, ghost: true })));
-  };
-  const all = days.map(({ ds }) => dayItems(ds));
+  const all = days.map(({ ds }) => itemsFor(ds));
   let h0 = 6;
-  for (const list of all) for (const { e } of list) { const sp = spanOf(e); if (sp) h0 = Math.min(h0, Math.floor(sp[0] / 60)); }
+  for (const list of all) for (const e of list) { const sp = spanOf(e); if (sp) h0 = Math.min(h0, Math.floor(sp[0] / 60)); }
   const h1 = 24, height = (h1 - h0) * HH;
 
   const grid = el("div", "wk");
@@ -493,12 +483,12 @@ function renderWeek() {
   let anyAllDay = false;
   days.forEach(({ ds }, i) => {
     const cell = el("div", "wk-adcell");
-    for (const { e, ghost } of all[i]) {
+    for (const e of all[i]) {
       if (spanOf(e)) continue;
       anyAllDay = true;
-      const chip = el("button", "wk-chip" + (ghost ? " ghost" : ""), e.title); chip.type = "button";
-      chip.style.setProperty("--c", ghost ? `var(--${slotOf(e.owner)})` : cssColor(colorKey(e)));
-      if (!ghost && (e.together || e.owner === S.me)) chip.onclick = () => openForm(e);
+      const chip = el("button", "wk-chip", e.title); chip.type = "button";
+      chip.style.setProperty("--c", cssColor(colorKey(e)));
+      if (e.together || e.owner === S.me) chip.onclick = () => openForm(e);
       cell.append(chip);
     }
     allday.append(cell);
@@ -514,38 +504,28 @@ function renderWeek() {
   days.forEach(({ ds }, i) => {
     const col = el("div", "wk-col" + (ds === todayS ? " today" : ""));
     col.style.backgroundSize = `100% ${HH}px`;
-    const spans = all[i].map((x) => { const sp = spanOf(x.e); return sp ? { ghost: x.ghost, ev: x.e, s: sp[0], e: sp[1] } : null; }).filter(Boolean);
-    // ocupados (aba Juntos): Dudu/azul na metade esquerda, Mô/rosa na direita, só listras
-    for (const x of spans.filter((y) => y.ghost)) {
-      const g = el("div", "wk-busy");
-      g.style.top = ((x.s - h0 * 60) / 60) * HH + "px";
-      g.style.height = Math.max(6, ((x.e - x.s) / 60) * HH) + "px";
-      g.style.left = slotOf(x.ev.owner) === "a" ? "0" : "50%";
-      g.style.setProperty("--c", `var(--${slotOf(x.ev.owner)})`);
-      g.title = `${nameOf(x.ev.owner)}: ${x.ev.title}`;
-      col.append(g);
-    }
-    const blocks = layoutCols(spans.filter((y) => !y.ghost));
+
+    const blocks = layoutCols(all[i].map((ev) => { const sp = spanOf(ev); return sp ? { ev, s: sp[0], e: sp[1] } : null; }).filter(Boolean));
     for (const x of blocks) {
       const ev = x.ev;
-      const blk = el("button", "wk-ev" + (x.ghost ? " ghost" : "")); blk.type = "button";
+      const blk = el("button", "wk-ev"); blk.type = "button";
       blk.style.top = ((x.s - h0 * 60) / 60) * HH + "px";
       blk.style.height = Math.max(18, ((x.e - x.s) / 60) * HH - 2) + "px";
       blk.style.left = `calc(${(x.c / x.n) * 100}% + 1px)`;
       blk.style.width = `calc(${100 / x.n}% - 2px)`;
-      blk.style.setProperty("--c", x.ghost ? `var(--${slotOf(ev.owner)})` : cssColor(colorKey(ev)));
-      blk.append(el("b", "", x.ghost ? nameOf(ev.owner) : ev.title));
+      blk.style.setProperty("--c", cssColor(colorKey(ev)));
+      blk.append(el("b", "", ev.title));
       const tm = ev.start ? ev.start + (ev.end ? "–" + ev.end : "") : TURNOS.map(([k]) => k).filter((k) => ev.turnos.includes(k)).map((k) => TLABEL[k]).join(" + ");
-      if ((x.e - x.s) >= 50) blk.append(el("span", "", x.ghost ? ev.title : tm));
+      if ((x.e - x.s) >= 50) blk.append(el("span", "", tm));
       blk.title = `${ev.title} · ${tm}`;
-      if (!x.ghost && (ev.together || ev.owner === S.me)) blk.onclick = (evt) => { evt.stopPropagation(); openForm(ev); };
+      if (ev.together || ev.owner === S.me) blk.onclick = (evt) => { evt.stopPropagation(); openForm(ev); };
       else blk.onclick = (evt) => evt.stopPropagation();
       col.append(blk);
     }
     // linha da hora atual
     if (ds === todayS && nowMin >= h0 * 60) { const ln = el("div", "wk-now"); ln.style.top = ((nowMin - h0 * 60) / 60) * HH + "px"; col.append(ln); }
     // tocar num espaço vazio: novo compromisso naquele dia e hora
-    if (S.view !== "partner") col.onclick = (evt) => {
+    col.onclick = (evt) => {
       const y = evt.clientY - col.getBoundingClientRect().top;
       const h = Math.min(23, h0 + Math.floor(y / HH));
       setSel(ds); openForm(null);
@@ -556,14 +536,6 @@ function renderWeek() {
   });
   grid.append(body);
   W.append(grid);
-  if (S.view === "shared") {
-    const p0 = partner();
-    const lg = el("div", "legend");
-    for (const [cvar, txt] of [[`var(--${slotOf(S.me)})`, nameOf(S.me) + " ocupado"], [`var(--${p0 ? p0.color : "b"})`, (p0 ? nameOf(p0.user_id) : "Outra pessoa") + " ocupada"], ["var(--j)", "Juntos"]]) {
-      const sp = el("span"); const i = el("i"); i.style.background = cvar; sp.append(i, document.createTextNode(txt)); lg.append(sp);
-    }
-    W.append(lg);
-  }
 }
 
 function renderWho() {
@@ -577,26 +549,13 @@ function renderWho() {
   w.append(el("span", "gear", "⚙︎"));
 }
 
-function renderLegend() {
-  const L = $("legend"); L.replaceChildren();
-  L.hidden = S.view !== "shared" || S.period !== "month";
-  if (L.hidden) return;
-  const p = partner();
-  const items = [[`var(--${slotOf(S.me)})`, nameOf(S.me)], [`var(--${p ? p.color : "b"})`, p ? nameOf(p.user_id) : "Parceiro(a)"], ["var(--j)", "Juntos"]];
-  items.forEach(([c, t]) => { const s = el("span"); const i = el("i"); i.style.background = c; s.append(i, document.createTextNode(t)); L.append(s); });
-  L.append(el("span", "", "Cada dia: Manhã · Tarde · Noite"));
-}
 
 function renderGrid() {
   const g = $("grid"); g.replaceChildren();
   const first = S.cursor;
   const start = addDays(first, -first.getDay());
   const todayS = ymd(new Date());
-  const A = S.members.find((m) => m.color === "a")?.user_id;
-  const B = S.members.find((m) => m.color === "b")?.user_id;
-  const evA = S.events.filter((e) => !e.together && e.owner === A);
-  const evB = S.events.filter((e) => !e.together && e.owner === B);
-  const J = juntos(), M = [...(S.view === "partner" ? theirs() : mine()), ...J];
+  const M = [...(S.view === "partner" ? theirs() : mine()), ...juntos()];
   for (let i = 0; i < 42; i++) {
     const d = addDays(start, i); const ds = ymd(d);
     if (i === 35 && d.getMonth() !== first.getMonth()) break;
@@ -607,32 +566,15 @@ function renderGrid() {
     cell.setAttribute("aria-selected", ds === S.sel);
     cell.setAttribute("aria-label", d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
     cell.append(el("span", "n", d.getDate()));
-    if (S.view !== "shared") {
-      const items = onDate(M, ds).sort(sortEv);
-      if (items.length) {
-        const dots = el("div", "dots");
-        items.slice(0, 6).forEach((e) => { const i = el("i"); i.style.setProperty("--c", cssColor(colorKey(e))); dots.append(i); });
-        cell.append(dots);
-        const chips = el("div", "chips");
-        items.slice(0, 3).forEach((e) => { const c = el("span", "chip", e.title); c.style.setProperty("--c", cssColor(colorKey(e))); chips.append(c); });
-        if (items.length > 3) chips.append(el("span", "chip more", "+" + (items.length - 3)));
-        cell.append(chips);
-      }
-    } else {
-      const jd = onDate(J, ds).sort(sortEv);
-      if (jd.length) {
-        const dots = el("div", "dots");
-        jd.slice(0, 6).forEach((e) => { const i = el("i"); i.style.setProperty("--c", cssColor(colorKey(e))); dots.append(i); });
-        cell.append(dots);
-      }
-      const sh = el("div", "shifts");
-      TURNOS.forEach(([k, lab]) => {
-        const row = el("div", "shift");
-        if (busy(J, ds, k)) row.classList.add("jt");
-        row.append(el("span", "l", lab[0]), el("i", busy(evA, ds, k) ? "pa" : ""), el("i", busy(evB, ds, k) ? "pb" : ""));
-        sh.append(row);
-      });
-      cell.append(sh);
+    const items = onDate(M, ds).sort(sortEv);
+    if (items.length) {
+      const dots = el("div", "dots");
+      items.slice(0, 6).forEach((e) => { const i = el("i"); i.style.setProperty("--c", cssColor(colorKey(e))); dots.append(i); });
+      cell.append(dots);
+      const chips = el("div", "chips");
+      items.slice(0, 3).forEach((e) => { const c = el("span", "chip", e.title); c.style.setProperty("--c", cssColor(colorKey(e))); chips.append(c); });
+      if (items.length > 3) chips.append(el("span", "chip more", "+" + (items.length - 3)));
+      cell.append(chips);
     }
     cell.onclick = () => {
       S.sel = ds; render();
@@ -663,7 +605,7 @@ function evButton(e) {
   body.append(el("div", "t", e.title));
   const meta = [];
   if (e.start && e.turnos.length && e.turnos.length < 3) meta.push(TURNOS.map(([k]) => k).filter((k) => e.turnos.includes(k)).map((t) => TLABEL[t]).join(" + "));
-  if (e.together) meta.push("Juntos"); else if (S.view === "shared") meta.push(nameOf(e.owner));
+  if (e.together) meta.push("Juntos");
   if (e.series) meta.push("↻ repete");
   const fv = S.fin[e.id];
   if (fv && e.owner === S.me) meta.push(BRL.format(fv.amount) + (fv.place ? " · " + fv.place : "") + (fv.paid ? " · recebido ✓" : ""));
@@ -778,7 +720,24 @@ async function commitDelete(b) {
   const { error } = await S.sb.from("events").delete().in("id", ids);
   if (error) { S.events.push(...p.evs); render(); showToast(dbError(error)); }
 }
-function flushDeletes() { for (const b of [...batches.keys()]) commitDelete(b); }
+// app indo para segundo plano: apaga já. O pedido "keepalive" continua mesmo se o iPhone suspender o app;
+// o commitDelete normal vai junto (apagar duas vezes não faz mal) e serve de reserva.
+function flushDeletes() {
+  if (!batches.size) return;
+  $("toast").hidden = true; clearTimeout(toastTimer); // o "Desfazer" não vale mais
+  for (const b of [...batches.keys()]) {
+    const ids = batches.get(b).evs.map((x) => x.id);
+    if (S.token) {
+      try {
+        fetch(`${cfg.SUPABASE_URL}/rest/v1/events?id=in.(${ids.join(",")})`, {
+          method: "DELETE", keepalive: true,
+          headers: { apikey: cfg.SUPABASE_ANON_KEY, Authorization: "Bearer " + S.token },
+        }).catch(() => {});
+      } catch {}
+    }
+    commitDelete(b);
+  }
+}
 document.addEventListener("visibilitychange", () => { if (document.hidden) flushDeletes(); });
 window.addEventListener("pagehide", flushDeletes);
 
@@ -797,52 +756,24 @@ function showToast(text, actLabel, onAct) {
 function renderPanel() {
   const P = $("panel"); P.replaceChildren();
   if (S.period !== "day") P.append(el("h3", "", cap(parse(S.sel).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }))));
-  const J = onDate(juntos(), S.sel);
   if (S.view === "partner" && !partner()) { P.append(inviteCard()); return; }
-  if (S.view !== "shared") {
-    const isMine = S.view === "mine";
-    P.append(el("div", "sub", isMine ? "Seus compromissos e os eventos juntos" : "Compromissos de " + nameOf(partner().user_id) + " (só para ver) e os eventos juntos"));
-    const list = el("div", "tlist");
-    const items = onDate([...(isMine ? mine() : theirs()), ...juntos()], S.sel).sort(sortEv);
-    if (!items.length) list.append(el("p", "empty", isMine ? "Nada marcado. Toque em “+ Compromisso” para adicionar." : "Nada marcado neste dia."));
-    else if (S.period === "day") {
-      // visão Dia: organizada por turno
-      TURNOS.forEach(([k, lab]) => {
-        const g = el("div", "tgroup"); g.append(el("h4", "", lab));
-        const its = items.filter((e) => e.turnos.includes(k));
-        its.forEach((e) => g.append(evButton(e)));
-        if (!its.length) g.append(el("p", "empty", "Livre"));
-        list.append(g);
-      });
-      const nt = items.filter((e) => !e.turnos.length);
-      if (nt.length) { const g = el("div", "tgroup"); g.append(el("h4", "", "Sem turno definido")); nt.forEach((e) => g.append(evButton(e))); list.append(g); }
-    } else items.forEach((e) => list.append(evButton(e)));
-    P.append(list);
-    return;
-  }
-  const p = partner();
-  if (!p) P.append(el("p", "empty", "O calendário da outra pessoa aparece aqui quando ela entrar com o código de convite (em ⚙︎ Ajustes)."));
-  const Mi = onDate(mine(), S.sel), Th = onDate(theirs(), S.sel);
-  const free = [];
+  const isMine = S.view === "mine";
+  P.append(el("div", "sub", isMine ? "Seus compromissos e os eventos juntos" : "Compromissos de " + nameOf(partner().user_id) + " (só para ver) e os eventos juntos"));
   const list = el("div", "tlist");
-  TURNOS.forEach(([k, lab]) => {
-    const g = el("div", "tgroup");
-    const h = el("h4", "", lab);
-    const has = (l) => l.filter((e) => e.turnos.includes(k)).sort(sortEv);
-    const jK = has(J), mK = has(Mi), tK = has(Th);
-    if (p && !jK.length && !mK.length && !tK.length) { h.append(el("span", "tag free", "os dois livres")); free.push(lab); }
-    g.append(h);
-    [...jK, ...mK, ...tK].forEach((e) => g.append(evButton(e)));
-    if (!p && !jK.length && !mK.length) g.append(el("p", "empty", "Livre"));
-    list.append(g);
-  });
-  const noTurn = [...J, ...Mi, ...Th].filter((e) => !e.turnos.length).sort(sortEv);
-  if (noTurn.length) {
-    const g = el("div", "tgroup"); g.append(el("h4", "", "Sem turno definido"));
-    noTurn.forEach((e) => g.append(evButton(e)));
-    list.append(g);
-  }
-  if (p) P.append(el("div", "sub", free.length ? "Livres juntos: " + free.join(", ") : "Sem turno livre em comum neste dia"));
+  const items = onDate([...(isMine ? mine() : theirs()), ...juntos()], S.sel).sort(sortEv);
+  if (!items.length) list.append(el("p", "empty", isMine ? "Nada marcado. Toque em “+ Compromisso” para adicionar." : "Nada marcado neste dia."));
+  else if (S.period === "day") {
+    // visão Dia: organizada por turno
+    TURNOS.forEach(([k, lab]) => {
+      const g = el("div", "tgroup"); g.append(el("h4", "", lab));
+      const its = items.filter((e) => e.turnos.includes(k));
+      its.forEach((e) => g.append(evButton(e)));
+      if (!its.length) g.append(el("p", "empty", "Livre"));
+      list.append(g);
+    });
+    const nt = items.filter((e) => !e.turnos.length);
+    if (nt.length) { const g = el("div", "tgroup"); g.append(el("h4", "", "Sem turno definido")); nt.forEach((e) => g.append(evButton(e))); list.append(g); }
+  } else items.forEach((e) => list.append(evButton(e)));
   P.append(list);
 }
 
@@ -1200,13 +1131,16 @@ $("form").addEventListener("submit", async (ev) => {
   const owner = S.editing ? S.editing.owner : S.me;
   body.color = body.together || fColor === "mel" || fColor === defaultColor(false, owner) ? null : fColor;
   $("f-save").disabled = true;
-  let res, finIds = [];
+  let res, finIds = [], paidById = {};
   const e0 = S.editing;
   const rule = currentRule();
   const fin = body.together ? { amount: 0, place: "", paid: false } : finForm();
   if (e0 && ruleChanged()) {
     res = await saveWithNewRule(e0, body, rule);
     finIds = res.finIds || [];
+    // o dia que está sendo editado fica com o "Já recebi" do formulário
+    paidById = { ...(res.paidById || {}) };
+    for (const r of res.newRows || []) if (r.date === res.editedDate) paidById[r.id] = fin.paid;
   } else if (e0 && (!e0.series || fScope === "one")) {
     res = await S.sb.from("events").update(body).eq("id", e0.id).select("id");
     if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
@@ -1235,7 +1169,7 @@ $("form").addEventListener("submit", async (ev) => {
     if (!res.error) finIds = (res.data || []).map((r) => r.id);
   }
   if (!res.error && finIds.length && !(e0 && e0.owner !== S.me)) {
-    const fr = await saveFinance(finIds, fin, e0 ? e0.id : null);
+    const fr = await saveFinance(finIds, fin, e0 ? e0.id : null, paidById);
     if (fr.error) res = fr;
   }
   $("f-save").disabled = false;
@@ -1262,11 +1196,16 @@ async function saveWithNewRule(e0, body, rule) {
   const dates = occurrences(regenStart());
   if (!dates.length) return { error: { message: "Nenhuma data para criar. Ajuste a repetição." } };
   const series_id = e0.series && fScope === "all" ? e0.series : newId();
-  const ins = await S.sb.from("events").insert(dates.map((d) => ({ ...fields, date: d, couple_id: S.couple, series_id, repeat_rule: rule }))).select("id");
+  const ins = await S.sb.from("events").insert(dates.map((d) => ({ ...fields, date: d, couple_id: S.couple, series_id, repeat_rule: rule }))).select("id, date");
   if (ins.error) return ins;
+  // o "Já recebi" de cada dia antigo passa para o dia novo de mesma data (as linhas antigas somem junto com os eventos)
+  const paidByDate = {};
+  for (const x of old) if (S.fin[x.id]) paidByDate[x.date] = S.fin[x.id].paid;
+  const paidById = {};
+  for (const r of ins.data || []) if (r.date in paidByDate) paidById[r.id] = paidByDate[r.date];
   const ids = old.map((x) => x.id);
   const del = ids.length ? await S.sb.from("events").delete().in("id", ids) : ins;
-  return del.error ? del : { finIds: (ins.data || []).map((r) => r.id) };
+  return del.error ? del : { finIds: (ins.data || []).map((r) => r.id), paidById, editedDate: body.date, newRows: ins.data || [] };
 }
 
 let delArmed = false, delTimer = null;
