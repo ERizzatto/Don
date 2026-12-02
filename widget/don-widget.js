@@ -1,18 +1,22 @@
-// Don — widget para a tela de início do iPhone
-// Funciona com o app gratuito "Scriptable" (App Store). Passo a passo no LEIA-ME.
+// Don — widget para a tela de início do iPhone (app gratuito "Scriptable")
+// Passo a passo no LEIA-ME. Inspirado no widget do Google Agenda:
+//   • data em destaque;
+//   • compromissos do dia que ainda não acabaram ("agora" no que está acontecendo);
+//   • quando os de hoje terminam, mostra o dia seguinte;
+//   • nos tamanhos maiores, também os próximos dias.
 //
 // Parâmetro do widget (segure o widget → Editar widget → Parameter):
-//   meus    → seus compromissos (padrão)
-//   outro   → compromissos da outra pessoa
-//   juntos  → eventos juntos
+//   (vazio) ou meus → seus compromissos
+//   outro           → compromissos da outra pessoa
+//   juntos          → eventos juntos
 //
 // Segurança: sua senha NÃO fica guardada. Só um código de acesso renovável, no Keychain do iPhone.
 
-// ======== preencha com os mesmos dados do config.js ========
+// ======== mesmos dados do config.js ========
 const SUPABASE_URL = "https://bljvkittglswhdesgedx.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_8dwC5z4cDcVQz8DbsIbR0w_-lF0CC5l";
 const APP_URL = "https://erizzatto.github.io/Don/";
-// ===========================================================
+// ===========================================
 
 const KC = "don.refresh_token";
 const COLORS = {
@@ -21,12 +25,15 @@ const COLORS = {
   rosa: "#E0607E", magenta: "#C4478F", marrom: "#8A6A4F", grafite: "#5F6670", mel: "#E39A1E",
 };
 const SLOT = { a: "azul", b: "rosa" };
-const TLABEL = { m: "manhã", t: "tarde", n: "noite" };
-const BG = Color.dynamic(new Color("#F4F5F7"), new Color("#141518"));
-const INK = Color.dynamic(new Color("#1F2328"), new Color("#ECEEF1"));
-const MUTED = Color.dynamic(new Color("#667085"), new Color("#9AA0AA"));
+const TLABEL = { m: "Manhã", t: "Tarde", n: "Noite" };
+const TURNO_END = { m: 720, t: 1080, n: 1440 };
+const TURNO_START = { m: 360, t: 720, n: 1080 };
+const BG = Color.dynamic(new Color("#FFFFFF"), new Color("#1C1C1E"));
+const INK = Color.dynamic(new Color("#1F2328"), new Color("#F2F2F7"));
+const MUTED = Color.dynamic(new Color("#6B7280"), new Color("#9A9AA3"));
 
 const view = String(args.widgetParameter || "meus").toLowerCase().trim();
+const family = config.widgetFamily || "medium";
 
 /* ---------------- acesso ao Supabase ---------------- */
 async function api(path, opts = {}) {
@@ -38,11 +45,10 @@ async function api(path, opts = {}) {
   try { json = await r.loadJSON(); } catch (e) { json = null; }
   return { status: r.response ? r.response.statusCode : 0, json };
 }
-
 async function login() {
   const a = new Alert();
   a.title = "Entrar no Don";
-  a.message = "Use o mesmo e-mail e senha do app. A senha não fica guardada no iPhone.";
+  a.message = "Use o mesmo e-mail e senha do app Don. A senha não fica guardada no iPhone.";
   a.addTextField("e-mail");
   a.addSecureTextField("senha");
   a.addAction("Entrar");
@@ -58,7 +64,6 @@ async function login() {
   Keychain.set(KC, json.refresh_token);
   return json;
 }
-
 async function session() {
   if (Keychain.contains(KC)) {
     const { status, json } = await api("/auth/v1/token?grant_type=refresh_token", { method: "POST", body: { refresh_token: Keychain.get(KC) } });
@@ -68,32 +73,54 @@ async function session() {
   return config.runsInWidget ? null : await login();
 }
 
-/* ---------------- datas ---------------- */
+/* ---------------- datas e horários ---------------- */
 const pad = (n) => String(n).padStart(2, "0");
 const ymd = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
-function dayLabel(s) {
-  const t = new Date(); const today = ymd(t);
-  const tm = new Date(t); tm.setDate(t.getDate() + 1);
-  if (s === today) return "Hoje";
-  if (s === ymd(tm)) return "Amanhã";
-  const [y, m, d] = s.split("-").map(Number);
-  const wd = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"][new Date(y, m - 1, d).getDay()];
-  return `${wd} ${pad(d)}/${pad(m)}`;
+const parseD = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
+const WD = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"];
+const WDL = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
+const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+const turnos = (e) => ["m", "t", "n"].filter((k) => (e.turnos || []).includes(k));
+function startKey(e) {
+  if (e.start_time) return toMin(e.start_time);
+  const t = turnos(e);
+  if (t.length === 3) return -1;
+  return t.length ? TURNO_START[t[0]] : 1e4;
+}
+function endMin(e) {
+  if (e.start_time) {
+    const s = toMin(e.start_time);
+    if (!e.end_time) return s + 60;
+    const x = toMin(e.end_time);
+    return x <= s ? 1440 : x;
+  }
+  const t = turnos(e);
+  return t.length && t.length < 3 ? TURNO_END[t[t.length - 1]] : 1440;
 }
 function when(e) {
   if (e.start_time) return e.start_time.slice(0, 5) + (e.end_time ? "–" + e.end_time.slice(0, 5) : "");
-  const t = e.turnos || [];
-  return t.length === 3 ? "dia todo" : t.map((k) => TLABEL[k]).join(" + ");
+  const t = turnos(e);
+  if (t.length === 3) return "Dia todo";
+  return t.length ? t.map((k) => TLABEL[k]).join(" + ") : "Sem horário";
+}
+function dayName(s, todayS) {
+  const d = parseD(s), t = parseD(todayS);
+  const diff = Math.round((d - t) / 864e5);
+  if (diff === 0) return "Hoje";
+  if (diff === 1) return "Amanhã";
+  return `${WDL[d.getDay()]}, ${d.getDate()} ${MES[d.getMonth()]}`;
 }
 
 /* ---------------- dados ---------------- */
 async function load(s) {
   const me = s.user.id;
-  const from = ymd(new Date());
-  const to = new Date(); to.setDate(to.getDate() + 14);
+  const now = new Date();
+  const from = ymd(now);
+  const to = new Date(now); to.setDate(to.getDate() + 14);
   const [m, e] = await Promise.all([
     api("/rest/v1/members?select=user_id,nickname,color", { token: s.access_token }),
-    api(`/rest/v1/events?select=id,owner_id,together,title,date,turnos,start_time,end_time,color&date=gte.${from}&date=lte.${ymd(to)}&order=date.asc,start_time.asc.nullsfirst`, { token: s.access_token }),
+    api(`/rest/v1/events?select=id,owner_id,together,title,date,turnos,start_time,end_time,color&date=gte.${from}&date=lte.${ymd(to)}&order=date.asc`, { token: s.access_token }),
   ]);
   if (m.status !== 200 || e.status !== 200) throw new Error("sem dados");
   const members = m.json, events = e.json;
@@ -106,56 +133,130 @@ async function load(s) {
     title = other ? (other.nickname || "Outra pessoa") : "Outra pessoa"; accent = COLORS[SLOT[other ? other.color : "b"]];
   } else { list = events.filter((x) => !x.together && x.owner_id === me); title = "Meus"; accent = COLORS[SLOT[mine.color]]; }
   const colorOf = (x) => COLORS[x.color] || (x.together ? COLORS.mel : COLORS[SLOT[(members.find((p) => p.user_id === x.owner_id) || {}).color || "a"]]);
-  return { list, title, accent, colorOf };
+
+  list.sort((a, b) => a.date.localeCompare(b.date) || startKey(a) - startKey(b));
+  const todayS = ymd(now), nowMin = now.getHours() * 60 + now.getMinutes();
+  const t1 = new Date(now); t1.setDate(t1.getDate() + 1); const tomorrowS = ymd(t1);
+  // dia em foco: hoje, enquanto houver compromisso que não acabou; depois, amanhã
+  const todayLeft = list.filter((x) => x.date === todayS && endMin(x) > nowMin);
+  const focusS = todayLeft.length ? todayS : tomorrowS;
+  const focus = todayLeft.length ? todayLeft : list.filter((x) => x.date === tomorrowS);
+  const later = list.filter((x) => x.date > focusS);
+  const nowOn = (x) => x.date === todayS && Math.max(0, startKey(x)) <= nowMin && endMin(x) > nowMin;
+  // atualiza quando o próximo compromisso de hoje terminar (ou em 15 min)
+  let next = 15;
+  for (const x of todayLeft) next = Math.min(next, Math.max(1, endMin(x) - nowMin));
+  return { title, accent, colorOf, todayS, focusS, focus, later, nowOn, refreshIn: next };
 }
 
 /* ---------------- desenho ---------------- */
-function header(w, title, accent) {
-  const h = w.addStack(); h.centerAlignContent();
-  const dot = h.addText("●"); dot.font = Font.systemFont(11); dot.textColor = new Color(accent);
-  h.addSpacer(5);
-  const t = h.addText("Don · " + title); t.font = Font.boldRoundedSystemFont(13); t.textColor = INK;
-  h.addSpacer();
+function text(stack, str, size, weight, color, lines = 1) {
+  const t = stack.addText(str);
+  t.font = weight === "bold" ? Font.boldSystemFont(size) : weight === "semibold" ? Font.semiboldSystemFont(size)
+    : weight === "heavy" ? Font.heavyRoundedSystemFont(size) : weight === "medium" ? Font.mediumSystemFont(size) : Font.systemFont(size);
+  t.textColor = color;
+  t.lineLimit = lines;
+  return t;
 }
-function message(w, text) {
-  w.addSpacer();
-  const t = w.addText(text); t.font = Font.mediumSystemFont(13); t.textColor = MUTED;
-  w.addSpacer();
+function dateBlock(stack, d, accent, label, big) {
+  const col = stack.addStack(); col.layoutVertically();
+  text(col, (label || WD[d.getDay()]), big ? 12 : 11, "bold", new Color(accent));
+  text(col, String(d.getDate()), big ? 36 : 30, "heavy", INK);
+  if (big) text(col, MES[d.getMonth()] + " " + d.getFullYear(), 11, "medium", MUTED);
+  return col;
+}
+function eventRow(stack, x, data, compact) {
+  const r = stack.addStack(); r.layoutHorizontally(); r.centerAlignContent();
+  const bar = r.addStack(); bar.size = new Size(4, compact ? 28 : 32); bar.cornerRadius = 2; bar.backgroundColor = new Color(data.colorOf(x));
+  r.addSpacer(7);
+  const c = r.addStack(); c.layoutVertically();
+  text(c, x.title, compact ? 12 : 13, "semibold", INK);
+  const sub = c.addStack(); sub.layoutHorizontally(); sub.centerAlignContent();
+  if (data.nowOn(x)) {
+    const b = sub.addStack(); b.backgroundColor = new Color(data.accent); b.cornerRadius = 4; b.setPadding(1, 4, 1, 4);
+    text(b, "agora", 9, "bold", Color.white());
+    sub.addSpacer(4);
+  }
+  text(sub, when(x), compact ? 10 : 11, "regular", MUTED);
+  r.addSpacer();
+}
+function sectionLabel(stack, s, data) {
+  text(stack, dayName(s, data.todayS).toUpperCase(), 10, "bold", MUTED);
 }
 
 function build(data) {
   const w = new ListWidget();
   w.backgroundColor = BG;
   w.url = APP_URL;
-  w.setPadding(14, 14, 12, 14);
-  w.refreshAfterDate = new Date(Date.now() + 15 * 60 * 1000);
-  if (!data) { header(w, "Calendário", COLORS.azul); message(w, "Abra o app Scriptable e toque no script Don para entrar."); return w; }
-  if (data.error) { header(w, "Calendário", COLORS.azul); message(w, "Sem conexão agora. Tento de novo em breve."); return w; }
+  w.refreshAfterDate = new Date(Date.now() + (data && data.refreshIn ? data.refreshIn : 15) * 60 * 1000);
+  const now = new Date();
 
-  header(w, data.title, data.accent);
-  w.addSpacer(8);
-  const family = config.widgetFamily || "medium";
-  const max = family === "small" ? 3 : family === "large" ? 11 : 4;
-  if (!data.list.length) { message(w, "Nada marcado nos próximos 14 dias 🐶"); return w; }
+  if (!data || data.error) {
+    w.setPadding(14, 14, 14, 14);
+    const h = w.addStack(); dateBlock(h, now, COLORS.azul, null, family !== "small");
+    w.addSpacer();
+    text(w, !data ? "Abra o app Scriptable e toque no script Don para entrar." : "Sem conexão agora. Tento de novo em breve.", 12, "medium", MUTED, 3);
+    return w;
+  }
+  const focusD = parseD(data.focusS);
+  const isTomorrow = data.focusS !== data.todayS;
 
-  let lastDay = null, rows = 0;
-  for (const e of data.list) {
-    if (rows >= max) break;
-    if (e.date !== lastDay && family !== "small") {
-      const d = w.addText(dayLabel(e.date).toUpperCase());
-      d.font = Font.semiboldSystemFont(10); d.textColor = MUTED;
-      w.addSpacer(2);
-      lastDay = e.date;
+  if (family === "small") {
+    w.setPadding(12, 12, 12, 12);
+    const h = w.addStack(); h.layoutHorizontally(); h.bottomAlignContent();
+    dateBlock(h, focusD, data.accent, isTomorrow ? "AMANHÃ" : null, false);
+    h.addSpacer();
+    w.addSpacer(6);
+    if (!data.focus.length) {
+      text(w, isTomorrow ? "Nada amanhã 🐶" : "Nada hoje 🐶", 12, "medium", MUTED);
+      if (data.later.length) { w.addSpacer(4); text(w, dayName(data.later[0].date, data.todayS) + ": " + data.later[0].title, 11, "regular", MUTED, 2); }
+    } else {
+      data.focus.slice(0, 2).forEach((x, i) => { if (i) w.addSpacer(5); eventRow(w, x, data, true); });
+      if (data.focus.length > 2) { w.addSpacer(3); text(w, `+${data.focus.length - 2} ${isTomorrow ? "amanhã" : "hoje"}`, 10, "semibold", MUTED); }
     }
-    const r = w.addStack(); r.centerAlignContent();
-    const bar = r.addStack(); bar.size = new Size(4, family === "small" ? 26 : 16); bar.cornerRadius = 2; bar.backgroundColor = new Color(data.colorOf(e));
-    r.addSpacer(6);
-    const col = r.addStack(); col.layoutVertically();
-    const t = col.addText(e.title); t.font = Font.semiboldSystemFont(13); t.textColor = INK; t.lineLimit = 1;
-    const sub = family === "small" ? `${dayLabel(e.date)} · ${when(e)}` : when(e);
-    if (sub) { const s = col.addText(sub); s.font = Font.systemFont(11); s.textColor = MUTED; s.lineLimit = 1; }
-    w.addSpacer(family === "small" ? 6 : 5);
-    rows++;
+    w.addSpacer();
+    return w;
+  }
+
+  if (family === "medium") {
+    w.setPadding(14, 14, 14, 14);
+    const row = w.addStack(); row.layoutHorizontally(); row.topAlignContent();
+    const left = row.addStack(); left.layoutVertically(); left.size = new Size(74, 0);
+    dateBlock(left, focusD, data.accent, isTomorrow ? "AMANHÃ" : null, true);
+    left.addSpacer();
+    text(left, data.title, 10, "semibold", MUTED);
+    row.addSpacer(10);
+    const right = row.addStack(); right.layoutVertically();
+    let used = 0; const MAX = 3;
+    if (!data.focus.length) { text(right, isTomorrow ? "Nada amanhã 🐶" : "Nada hoje 🐶", 13, "medium", MUTED); used++; right.addSpacer(8); }
+    for (const x of data.focus.slice(0, MAX)) { if (used) right.addSpacer(6); eventRow(right, x, data, false); used++; }
+    if (data.focus.length > MAX) { right.addSpacer(3); text(right, `+${data.focus.length - MAX} mais`, 10, "semibold", MUTED); }
+    else if (used < MAX && data.later.length) {
+      right.addSpacer(8); sectionLabel(right, data.later[0].date, data); right.addSpacer(3);
+      for (const x of data.later.filter((y) => y.date === data.later[0].date).slice(0, MAX - used)) { eventRow(right, x, data, true); right.addSpacer(4); }
+    }
+    right.addSpacer();
+    return w;
+  }
+
+  // grande
+  w.setPadding(16, 16, 16, 16);
+  const h = w.addStack(); h.layoutHorizontally(); h.bottomAlignContent();
+  dateBlock(h, focusD, data.accent, isTomorrow ? "AMANHÃ" : null, true);
+  h.addSpacer();
+  text(h, data.title, 11, "semibold", MUTED);
+  w.addSpacer(10);
+  // cabe ~6 linhas; o dia em foco tem prioridade
+  let rows = 0, labels = 0; const MAXR = 6;
+  if (!data.focus.length) { text(w, isTomorrow ? "Nada amanhã 🐶" : "Nada hoje 🐶", 13, "medium", MUTED); rows++; }
+  for (const x of data.focus.slice(0, 4)) { if (rows) w.addSpacer(6); eventRow(w, x, data, false); rows++; }
+  if (data.focus.length > 4) { w.addSpacer(3); text(w, `+${data.focus.length - 4} ${isTomorrow ? "amanhã" : "hoje"}`, 10, "semibold", MUTED); rows++; }
+  let lastDay = null;
+  for (const x of data.later) {
+    if (rows + labels * 0.6 >= MAXR) break;
+    if (x.date !== lastDay) { w.addSpacer(10); sectionLabel(w, x.date, data); w.addSpacer(4); lastDay = x.date; labels++; }
+    else w.addSpacer(5);
+    eventRow(w, x, data, true); rows++;
   }
   w.addSpacer();
   return w;

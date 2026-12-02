@@ -46,7 +46,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v19";
+const APP_VERSION = "v20";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -430,28 +430,139 @@ function inviteCard() {
   return box;
 }
 
+// intervalo em minutos de um compromisso: horário, ou o turno inteiro (manhã 6–12, tarde 12–18, noite 18–24)
+const TURNO_RANGE = { m: [360, 720], t: [720, 1080], n: [1080, 1440] };
+function spanOf(e) {
+  if (e.start) {
+    const s0 = toMin(e.start);
+    let e1 = e.end ? toMin(e.end) : s0 + 60;
+    if (e1 <= s0) e1 = 1440;            // termina depois da meia-noite: vai até o fim do dia
+    return [s0, Math.min(e1, 1440)];
+  }
+  if (!e.turnos.length || e.turnos.length === 3) return null;   // sem horário ou dia todo: faixa do topo
+  const r = e.turnos.map((k) => TURNO_RANGE[k]);
+  return [Math.min(...r.map((x) => x[0])), Math.max(...r.map((x) => x[1]))];
+}
+// compromissos que se sobrepõem ficam lado a lado
+function layoutCols(list) {
+  list.sort((a, b) => a.s - b.s || b.e - a.e);
+  let cluster = [], cols = [], clusterEnd = -1;
+  const flush = () => { const n = cols.length; cluster.forEach((x) => (x.n = n)); cluster = []; cols = []; };
+  for (const x of list) {
+    if (x.s >= clusterEnd) { flush(); clusterEnd = -1; }
+    let c = cols.findIndex((end) => end <= x.s);
+    if (c < 0) { c = cols.length; cols.push(0); }
+    cols[c] = x.e; x.c = c; cluster.push(x); clusterEnd = Math.max(clusterEnd, x.e);
+  }
+  flush();
+  return list;
+}
 function renderWeek() {
   const W = $("week"); W.replaceChildren();
   if (S.view === "partner" && !partner()) { W.append(inviteCard()); return; }
   const a = weekStart(S.sel), todayS = ymd(new Date());
-  for (let i = 0; i < 7; i++) {
-    const d = addDays(a, i), ds = ymd(d);
-    const box = el("section", "wday" + (ds === todayS ? " today" : ""));
-    const head = el("button", "whead"); head.type = "button";
-    head.append(el("span", "wdn", cap(d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", ""))), el("span", "wnum", d.getDate()));
-    head.setAttribute("aria-label", "Abrir " + d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
-    head.onclick = () => { setSel(ds); setPeriod("day"); };
-    const body = el("div", "wbody");
-    const items = itemsFor(ds);
-    items.forEach((e) => body.append(evButton(e)));
-    if (S.view === "shared") {
-      const { who, free } = busyLine(ds);
-      if (who.length) body.append(el("div", "wbusy", "Ocupados · " + who.join(" · ")));
-      if (free.length) { const t = el("span", "tag free", "livres juntos: " + free.join(", ")); body.append(t); }
+  const days = Array.from({ length: 7 }, (_, i) => { const d = addDays(a, i); return { d, ds: ymd(d) }; });
+  const HH = 44; // altura de uma hora, em px
+  // o que entra em cada dia: a aba atual; em "Juntos", também os compromissos de cada um, apagadinhos
+  const dayItems = (ds) => {
+    const main = itemsFor(ds).map((e) => ({ e, ghost: false }));
+    if (S.view !== "shared") return main;
+    return main.concat([...onDate(mine(), ds), ...onDate(theirs(), ds)].map((e) => ({ e, ghost: true })));
+  };
+  const all = days.map(({ ds }) => dayItems(ds));
+  let h0 = 6;
+  for (const list of all) for (const { e } of list) { const sp = spanOf(e); if (sp) h0 = Math.min(h0, Math.floor(sp[0] / 60)); }
+  const h1 = 24, height = (h1 - h0) * HH;
+
+  const grid = el("div", "wk");
+  grid.style.setProperty("--hh", HH + "px");
+  // cabeçalho: dias
+  const head = el("div", "wk-head");
+  head.append(el("div", "wk-gut"));
+  for (const { d, ds } of days) {
+    const b = el("button", "wk-day" + (ds === todayS ? " today" : "") + (ds === S.sel ? " sel" : "")); b.type = "button";
+    b.append(el("span", "wdn", d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").slice(0, 3)), el("span", "wnum", d.getDate()));
+    b.setAttribute("aria-label", "Abrir " + d.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
+    b.onclick = () => { setSel(ds); setPeriod("day"); };
+    head.append(b);
+  }
+  grid.append(head);
+  // faixa do topo: dia todo / sem horário
+  const allday = el("div", "wk-allday");
+  allday.append(el("div", "wk-gut small", "dia"));
+  let anyAllDay = false;
+  days.forEach(({ ds }, i) => {
+    const cell = el("div", "wk-adcell");
+    for (const { e, ghost } of all[i]) {
+      if (spanOf(e)) continue;
+      anyAllDay = true;
+      const chip = el("button", "wk-chip" + (ghost ? " ghost" : ""), e.title); chip.type = "button";
+      chip.style.setProperty("--c", ghost ? `var(--${slotOf(e.owner)})` : cssColor(colorKey(e)));
+      if (!ghost && (e.together || e.owner === S.me)) chip.onclick = () => openForm(e);
+      cell.append(chip);
     }
-    if (!body.childNodes.length) body.append(el("p", "empty", "Livre"));
-    box.append(head, body);
-    W.append(box);
+    allday.append(cell);
+  });
+  if (anyAllDay) grid.append(allday);
+  // corpo: horas + colunas
+  const body = el("div", "wk-body");
+  body.style.height = height + "px";
+  const gut = el("div", "wk-gut wk-hours");
+  for (let h = h0; h < h1; h++) { const l = el("span", "", String(h).padStart(2, "0")); l.style.top = (h - h0) * HH + "px"; gut.append(l); }
+  body.append(gut);
+  const nowMin = new Date().getHours() * 60 + new Date().getMinutes();
+  days.forEach(({ ds }, i) => {
+    const col = el("div", "wk-col" + (ds === todayS ? " today" : ""));
+    col.style.backgroundSize = `100% ${HH}px`;
+    const spans = all[i].map((x) => { const sp = spanOf(x.e); return sp ? { ghost: x.ghost, ev: x.e, s: sp[0], e: sp[1] } : null; }).filter(Boolean);
+    // ocupados (aba Juntos): Dudu/azul na metade esquerda, Mô/rosa na direita, só listras
+    for (const x of spans.filter((y) => y.ghost)) {
+      const g = el("div", "wk-busy");
+      g.style.top = ((x.s - h0 * 60) / 60) * HH + "px";
+      g.style.height = Math.max(6, ((x.e - x.s) / 60) * HH) + "px";
+      g.style.left = slotOf(x.ev.owner) === "a" ? "0" : "50%";
+      g.style.setProperty("--c", `var(--${slotOf(x.ev.owner)})`);
+      g.title = `${nameOf(x.ev.owner)}: ${x.ev.title}`;
+      col.append(g);
+    }
+    const blocks = layoutCols(spans.filter((y) => !y.ghost));
+    for (const x of blocks) {
+      const ev = x.ev;
+      const blk = el("button", "wk-ev" + (x.ghost ? " ghost" : "")); blk.type = "button";
+      blk.style.top = ((x.s - h0 * 60) / 60) * HH + "px";
+      blk.style.height = Math.max(18, ((x.e - x.s) / 60) * HH - 2) + "px";
+      blk.style.left = `calc(${(x.c / x.n) * 100}% + 1px)`;
+      blk.style.width = `calc(${100 / x.n}% - 2px)`;
+      blk.style.setProperty("--c", x.ghost ? `var(--${slotOf(ev.owner)})` : cssColor(colorKey(ev)));
+      blk.append(el("b", "", x.ghost ? nameOf(ev.owner) : ev.title));
+      const tm = ev.start ? ev.start + (ev.end ? "–" + ev.end : "") : TURNOS.map(([k]) => k).filter((k) => ev.turnos.includes(k)).map((k) => TLABEL[k]).join(" + ");
+      if ((x.e - x.s) >= 50) blk.append(el("span", "", x.ghost ? ev.title : tm));
+      blk.title = `${ev.title} · ${tm}`;
+      if (!x.ghost && (ev.together || ev.owner === S.me)) blk.onclick = (evt) => { evt.stopPropagation(); openForm(ev); };
+      else blk.onclick = (evt) => evt.stopPropagation();
+      col.append(blk);
+    }
+    // linha da hora atual
+    if (ds === todayS && nowMin >= h0 * 60) { const ln = el("div", "wk-now"); ln.style.top = ((nowMin - h0 * 60) / 60) * HH + "px"; col.append(ln); }
+    // tocar num espaço vazio: novo compromisso naquele dia e hora
+    if (S.view !== "partner") col.onclick = (evt) => {
+      const y = evt.clientY - col.getBoundingClientRect().top;
+      const h = Math.min(23, h0 + Math.floor(y / HH));
+      setSel(ds); openForm(null);
+      $("f-date").value = ds; $("f-date").dispatchEvent(new Event("change"));
+      $("f-start").value = String(h).padStart(2, "0") + ":00"; $("f-start").dispatchEvent(new Event("change"));
+    };
+    body.append(col);
+  });
+  grid.append(body);
+  W.append(grid);
+  if (S.view === "shared") {
+    const p0 = partner();
+    const lg = el("div", "legend");
+    for (const [cvar, txt] of [[`var(--${slotOf(S.me)})`, nameOf(S.me) + " ocupado"], [`var(--${p0 ? p0.color : "b"})`, (p0 ? nameOf(p0.user_id) : "Outra pessoa") + " ocupada"], ["var(--j)", "Juntos"]]) {
+      const sp = el("span"); const i = el("i"); i.style.background = cvar; sp.append(i, document.createTextNode(txt)); lg.append(sp);
+    }
+    W.append(lg);
   }
 }
 
@@ -539,14 +650,19 @@ function evButton(e) {
   const when = el("div", "when");
   if (e.start) { when.append(el("b", "", e.start)); if (e.end) when.append(el("span", "", e.end)); }
   else if (e.turnos.length === 3) when.append(el("b", "small", "Dia todo"));
-  else if (e.turnos.length) when.append(el("b", "small", TLABEL[e.turnos[0]]));
+  else if (e.turnos.length) {
+    // todos os turnos marcados: o primeiro em destaque, os outros embaixo (ex.: Manhã / + Tarde)
+    const ts = TURNOS.map(([k]) => k).filter((k) => e.turnos.includes(k));
+    when.append(el("b", "small", TLABEL[ts[0]]));
+    if (ts.length > 1) when.append(el("span", "", "+ " + ts.slice(1).map((k) => TLABEL[k]).join(" + ")));
+  }
   else when.append(el("b", "small", "—"));
   const dot = el("span", "dot");
   dot.style.background = cssColor(colorKey(e));
   const body = el("div"); body.style.minWidth = "0";
   body.append(el("div", "t", e.title));
   const meta = [];
-  if (e.turnos.length && e.turnos.length < 3 && (e.start || e.turnos.length > 1)) meta.push(e.turnos.map((t) => TLABEL[t]).join(" + "));
+  if (e.start && e.turnos.length && e.turnos.length < 3) meta.push(TURNOS.map(([k]) => k).filter((k) => e.turnos.includes(k)).map((t) => TLABEL[t]).join(" + "));
   if (e.together) meta.push("Juntos"); else if (S.view === "shared") meta.push(nameOf(e.owner));
   if (e.series) meta.push("↻ repete");
   const fv = S.fin[e.id];
