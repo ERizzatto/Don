@@ -164,6 +164,7 @@ function db(env) {
       const r = await fetch(base + path, { headers });
       if (!r.ok) {
         const t = (await r.text()).slice(0, 200);
+        if (t.includes("42501")) throw new Error(`o robô não tem permissão nas tabelas do Don. Rode de novo o supabase/schema.sql no SQL Editor. Detalhe: ${t}`);
         if (r.status === 401 || r.status === 403) throw new Error(`o banco recusou a chave (${r.status}). Confira o segredo DON_SECRET_KEY: deve ser a Secret key (sb_secret_...) de Project Settings → API Keys. Detalhe: ${t}`);
         throw new Error(`leitura de ${path.split("?")[0]} falhou: ${r.status} ${t}`);
       }

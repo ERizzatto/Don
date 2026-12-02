@@ -273,3 +273,14 @@ create policy finance_own on public.event_finance for all to authenticated
     user_id = auth.uid()
     and exists (select 1 from public.events e where e.id = event_id and e.owner_id = auth.uid() and not e.together)
   );
+
+-- =====================================================================
+-- Acesso do "robô" de notificações (Edge Function)
+-- Ele entra no banco com a chave secreta, como "service_role". Em projetos novos do
+-- Supabase, tabelas novas não dão acesso automático a esse papel; aqui liberamos só as do Don.
+-- =====================================================================
+grant usage on schema public to service_role;
+grant select, insert, update, delete on
+  public.couples, public.members, public.events,
+  public.push_subscriptions, public.sent_notifications, public.event_finance
+to service_role;
