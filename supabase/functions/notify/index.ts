@@ -318,11 +318,34 @@ async function handle(req, env) {
   return Response.json({ sent, planned: plan.length });
 }
 
+// O app (no GitHub Pages) chama o "Enviar teste" de outro endereço: o navegador só deixa o app
+// ler a resposta se o robô disser que aquele endereço pode (CORS). Liberamos só o endereço do app.
+export function corsHeaders(env) {
+  let origin = "*";
+  try { if (env.APP_URL) origin = new URL(env.APP_URL).origin; } catch (e) { /* APP_URL inválido: usa * */ }
+  return {
+    "Access-Control-Allow-Origin": origin,
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin",
+  };
+}
+export async function serve(req, env) {
+  const cors = corsHeaders(env);
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  let res;
+  try { res = await handle(req, env); }
+  catch (e) {
+    console.error(e);
+    res = new Response("erro: " + String(e && e.message ? e.message : e).slice(0, 400), { status: 500 });
+  }
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(cors)) headers.set(k, v);
+  return new Response(res.body, { status: res.status, headers });
+}
+
 // deno-lint-ignore no-undef
 if (typeof Deno !== "undefined") {
   // deno-lint-ignore no-undef
-  Deno.serve((req) => handle(req, Deno.env.toObject()).catch((e) => {
-    console.error(e);
-    return new Response("erro: " + String(e && e.message ? e.message : e).slice(0, 400), { status: 500 });
-  }));
+  Deno.serve((req) => serve(req, Deno.env.toObject()));
 }
