@@ -157,11 +157,16 @@ const serverKey = (env) => env.DON_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY;
 function db(env) {
   const base = env.SUPABASE_URL + "/rest/v1/";
   const key = serverKey(env);
-  const headers = { apikey: key, Authorization: "Bearer " + key, "Content-Type": "application/json" };
+  const headers = { apikey: key, "Content-Type": "application/json" };
+  if (!String(key).startsWith("sb_")) headers.Authorization = "Bearer " + key;
   return {
     async get(path) {
       const r = await fetch(base + path, { headers });
-      if (!r.ok) throw new Error(`GET ${path.split("?")[0]}: ${r.status} ${await r.text()}`);
+      if (!r.ok) {
+        const t = (await r.text()).slice(0, 200);
+        if (r.status === 401 || r.status === 403) throw new Error(`o banco recusou a chave (${r.status}). Confira o segredo DON_SECRET_KEY: deve ser a Secret key (sb_secret_...) de Project Settings → API Keys. Detalhe: ${t}`);
+        throw new Error(`leitura de ${path.split("?")[0]} falhou: ${r.status} ${t}`);
+      }
       return r.json();
     },
     // grava "já enviei"; devolve true só para quem gravou primeiro (sem repetição)
@@ -242,6 +247,14 @@ export function planNotifications({ members, events, now }) {
 }
 
 /* ---------------- servidor ---------------- */
+function missingSecrets(env, forSending) {
+  const need = ["SUPABASE_URL"];
+  if (!serverKey(env)) need.push("DON_SECRET_KEY");
+  if (forSending) need.push("VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY");
+  const miss = need.filter((k) => k === "DON_SECRET_KEY" ? !serverKey(env) : !env[k]);
+  return miss.length ? `falta o segredo ${miss.join(", ")} (Edge Functions → Secrets)` : "";
+}
+
 async function handle(req, env) {
   const auth = req.headers.get("Authorization") || "";
   const token = auth.replace(/^Bearer\s+/i, "");
@@ -250,6 +263,8 @@ async function handle(req, env) {
 
   // Botão "Enviar notificação de teste" do app: vem com o login da pessoa.
   if (body && body.test) {
+    const miss = missingSecrets(env, true);
+    if (miss) return new Response("erro: " + miss, { status: 500 });
     const u = await fetch(env.SUPABASE_URL + "/auth/v1/user", { headers: { apikey: serverKey(env), Authorization: "Bearer " + token } });
     if (!u.ok) return new Response("unauthorized", { status: 401 });
     const user = await u.json();
@@ -265,7 +280,10 @@ async function handle(req, env) {
   }
 
   // Chamada agendada (a cada 5 min)
-  if (!env.CRON_SECRET || !safeEqual(token, env.CRON_SECRET)) return new Response("unauthorized", { status: 401 });
+  if (!env.CRON_SECRET) return new Response("erro: falta o segredo CRON_SECRET (Edge Functions → Secrets)", { status: 500 });
+  if (!safeEqual(token, env.CRON_SECRET)) return new Response("unauthorized: o CRON_SECRET do notificacoes.sql não é igual ao dos Secrets", { status: 401 });
+  const miss = missingSecrets(env, true);
+  if (miss) return new Response("erro: " + miss, { status: 500 });
 
   const subs = await store.get("push_subscriptions?select=*");
   if (!subs.length) return Response.json({ sent: 0 });
@@ -304,6 +322,6 @@ if (typeof Deno !== "undefined") {
   // deno-lint-ignore no-undef
   Deno.serve((req) => handle(req, Deno.env.toObject()).catch((e) => {
     console.error(e);
-    return new Response("erro", { status: 500 });
+    return new Response("erro: " + String(e && e.message ? e.message : e).slice(0, 400), { status: 500 });
   }));
 }
