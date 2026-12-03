@@ -103,7 +103,10 @@ Cada um liga, desliga e ajusta isso em ⚙︎ Ajustes. Precisa de **iPhone com i
 Um site instalado no iPhone não pode virar widget; isso é limitação da Apple. O widget usa o app gratuito **Scriptable**.
 
 1. Instale o **Scriptable** pela App Store.
-2. Abra `widget/don-widget.js` e preencha as 3 linhas do topo: `SUPABASE_URL`, `SUPABASE_ANON_KEY` (a mesma Publishable key do `config.js`) e `APP_URL`.
+2. No Safari do iPhone, abra
+   `https://raw.githubusercontent.com/ERizzatto/Don/main/widget/don-widget.js`,
+   segure o dedo no texto → **Selecionar Tudo** → **Copiar**.
+   - Ele já vem com os dados do seu Supabase e o endereço do app.
 3. No Scriptable, toque em **+**, cole o script inteiro e dê o nome **Don**.
 4. Toque no ▶︎ para rodar e entre com seu e-mail e senha do Don.
    - A senha **não** fica guardada: só um código de acesso, no Keychain do iPhone.
@@ -117,6 +120,12 @@ Um site instalado no iPhone não pode virar widget; isso é limitação da Apple
      - `juntos`: os eventos juntos.
 
 Dá para ter um widget de cada. O iPhone atualiza os widgets sozinho, mais ou menos a cada 15 minutos.
+
+**Atualização automática do widget.**
+- A cada 6 horas, mais ou menos, o widget confere se há versão nova dele no GitHub. Se houver, grava por cima do script **Don** no Scriptable.
+- Ele só troca se o arquivo chegou inteiro, sem erro e com número de versão maior. Senão, continua com o que tem.
+- Para atualizar na hora, abra o Scriptable e toque no script **Don**. Se houver novidade, aparece "Widget atualizado".
+- Para quem mexe no código: ao mudar `widget/don-widget.js`, aumente o número em `const VERSAO = …`. É ele que avisa os iPhones.
 
 ---
 

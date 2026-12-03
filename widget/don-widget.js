@@ -11,12 +11,20 @@
 //   juntos          → só os eventos juntos
 //
 // Segurança: sua senha NÃO fica guardada. Só um código de acesso renovável, no Keychain do iPhone.
+//
+// Atualização automática: de tempos em tempos o widget baixa a versão mais nova do GitHub
+// (do repositório do Don) e grava por cima deste script. Não precisa copiar e colar de novo.
 
 // ======== mesmos dados do config.js ========
 const SUPABASE_URL = "https://bljvkittglswhdesgedx.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_8dwC5z4cDcVQz8DbsIbR0w_-lF0CC5l";
 const APP_URL = "https://erizzatto.github.io/Don/";
 // ===========================================
+
+// Ao mudar este arquivo, aumente a VERSAO: é assim que os iPhones sabem que há novidade.
+const VERSAO = 2;
+const CODIGO_URL = "https://raw.githubusercontent.com/ERizzatto/Don/main/widget/don-widget.js";
+const FIM = "// ==== fim do widget Don ====";
 
 const KC = "don.refresh_token";
 const COLORS = {
@@ -262,13 +270,57 @@ function build(data) {
   return w;
 }
 
+/* ---------------- atualização automática ---------------- */
+// Baixa a versão do GitHub e grava por cima deste script; vale a partir da próxima vez que ele rodar.
+// Só troca se: o arquivo veio inteiro (tem a linha final), é mesmo o widget do Don,
+// não tem erro de digitação e a VERSAO é maior que a atual. Qualquer problema: fica como está.
+const KC_UPD = "don.update_at";
+const UPD_CADA = 6 * 60 * 60 * 1000; // na tela de início, confere no máximo a cada 6 horas
+async function autoUpdate(force) {
+  try {
+    const last = Keychain.contains(KC_UPD) ? Number(Keychain.get(KC_UPD)) || 0 : 0;
+    if (!force && Date.now() - last < UPD_CADA) return 0;
+    Keychain.set(KC_UPD, String(Date.now()));
+    const r = new Request(CODIGO_URL);
+    r.timeoutInterval = 8;
+    const code = await r.loadString();
+    if (!r.response || r.response.statusCode !== 200 || typeof code !== "string") return 0;
+    const m = code.match(/^const VERSAO = (\d+);$/m);
+    const nova = m ? Number(m[1]) : 0;
+    if (!code.startsWith("// Don — widget") || !code.trimEnd().endsWith(FIM) || nova <= VERSAO) return 0;
+    try { new (Object.getPrototypeOf(async function () {}).constructor)(code); } // só confere a escrita, não roda
+    catch (e) { if (e instanceof SyntaxError) return 0; }
+    const path = module.filename;
+    let fm = FileManager.local();
+    try { const ic = FileManager.iCloud(); if (ic.isFileStoredIniCloud(path)) fm = ic; } catch (e) { /* iCloud desligado */ }
+    fm.writeString(path, code);
+    return nova;
+  } catch (e) {
+    return 0;
+  }
+}
+
 /* ---------------- principal ---------------- */
 let data = null;
+if (!config.runsInWidget) {
+  // aberto no app Scriptable: confere atualização na hora
+  const nova = await autoUpdate(true);
+  if (nova) {
+    const a = new Alert();
+    a.title = "Widget atualizado";
+    a.message = `Agora está na versão ${nova}. A tela de início passa a usar a versão nova na próxima atualização (em até uns 15 minutos).`;
+    a.addAction("OK");
+    await a.present();
+  }
+}
 const s = await session();
 if (s) {
   try { data = await load(s); } catch (e) { data = { error: true }; }
 }
 const widget = build(data);
-if (config.runsInWidget) Script.setWidget(widget);
-else await widget.presentMedium();
+if (config.runsInWidget) {
+  Script.setWidget(widget);
+  await autoUpdate(false);
+} else await widget.presentMedium();
 Script.complete();
+// ==== fim do widget Don ====
