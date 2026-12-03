@@ -22,7 +22,7 @@ const APP_URL = "https://erizzatto.github.io/Don/";
 // ===========================================
 
 // Ao mudar este arquivo, aumente a VERSAO: é assim que os iPhones sabem que há novidade.
-const VERSAO = 2;
+const VERSAO = 3;
 const CODIGO_URL = "https://raw.githubusercontent.com/ERizzatto/Don/main/widget/don-widget.js";
 const FIM = "// ==== fim do widget Don ====";
 
@@ -90,6 +90,8 @@ const WD = ["DOM", "SEG", "TER", "QUA", "QUI", "SEX", "SÁB"];
 const WDL = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
 const MES = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const turnos = (e) => ["m", "t", "n"].filter((k) => (e.turnos || []).includes(k));
+// lembrete: sem turno e sem hora de fim (com hora, ocupa 30 min)
+const isReminder = (e) => !turnos(e).length && !e.end_time;
 function startKey(e) {
   if (e.start_time) return toMin(e.start_time);
   const t = turnos(e);
@@ -99,7 +101,7 @@ function startKey(e) {
 function endMin(e) {
   if (e.start_time) {
     const s = toMin(e.start_time);
-    if (!e.end_time) return s + 60;
+    if (!e.end_time) return s + (isReminder(e) ? 30 : 60);
     const x = toMin(e.end_time);
     return x <= s ? 1440 : x;
   }
@@ -110,7 +112,7 @@ function when(e) {
   if (e.start_time) return e.start_time.slice(0, 5) + (e.end_time ? "–" + e.end_time.slice(0, 5) : "");
   const t = turnos(e);
   if (t.length === 3) return "Dia todo";
-  return t.length ? t.map((k) => TLABEL[k]).join(" + ") : "Sem horário";
+  return t.length ? t.map((k) => TLABEL[k]).join(" + ") : "Lembrete";
 }
 function dayName(s, todayS) {
   const d = parseD(s), t = parseD(todayS);
@@ -178,7 +180,7 @@ function eventRow(stack, x, data, compact) {
   const bar = r.addStack(); bar.size = new Size(4, compact ? 28 : 32); bar.cornerRadius = 2; bar.backgroundColor = new Color(data.colorOf(x));
   r.addSpacer(7);
   const c = r.addStack(); c.layoutVertically();
-  text(c, x.title, compact ? 12 : 13, "semibold", INK);
+  text(c, (isReminder(x) ? "🔔 " : "") + x.title, compact ? 12 : 13, "semibold", INK);
   const sub = c.addStack(); sub.layoutHorizontally(); sub.centerAlignContent();
   if (data.nowOn(x)) {
     const b = sub.addStack(); b.backgroundColor = new Color(data.accent); b.cornerRadius = 4; b.setPadding(1, 4, 1, 4);

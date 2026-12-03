@@ -111,7 +111,10 @@
       <aside class="panel" id="panel" aria-live="polite"></aside>
     </div>
   </div>
-  <button class="fab" id="fab">+ Compromisso</button>
+  <div class="fabs" id="fabs">
+    <button class="fab fab-lb" id="fab-lb" aria-label="Novo lembrete">🔔</button>
+    <button class="fab" id="fab">+ Compromisso</button>
+  </div>
   <div class="toast" id="toast" role="status" hidden><span id="toast-msg"></span><button type="button" id="toast-act"></button></div>
 </section>
 
@@ -119,6 +122,10 @@
 <div class="sheet" id="sheet" hidden>
   <form class="box" id="form" novalidate>
     <h3 id="ftitle">Novo compromisso</h3>
+    <div class="seg seg-sm ftype" id="f-type" role="radiogroup" aria-label="Tipo">
+      <button type="button" data-k="ev" aria-pressed="true">Compromisso</button>
+      <button type="button" data-k="lb" aria-pressed="false">🔔 Lembrete</button>
+    </div>
     <label class="f">O quê<input id="f-title" maxlength="80" placeholder="Ex.: Plantão, academia, jantar"></label>
     <div class="row row-date">
       <label class="f">Data<input id="f-date" type="date"></label>
@@ -126,11 +133,26 @@
         <option value="none">Não repete</option>
         <option value="daily">Todo dia</option>
         <option value="weekly">Dias da semana</option>
+        <option value="workdays">Segunda a sexta</option>
         <option value="biweekly">Quinzenal</option>
         <option value="monthly">Todo mês</option>
+        <option value="yearly">Todo ano</option>
+        <option value="custom">Personalizar…</option>
       </select></label>
     </div>
     <div class="repbox" id="f-repbox" hidden>
+      <div class="f" id="f-custombox" hidden>Repetir a cada
+        <div class="every">
+          <input id="f-every" type="number" inputmode="numeric" min="1" max="99" value="1" aria-label="Quantidade">
+          <select id="f-unit" aria-label="Unidade">
+            <option value="day">dia</option>
+            <option value="week">semana</option>
+            <option value="month">mês</option>
+            <option value="year">ano</option>
+          </select>
+        </div>
+      </div>
+      <label class="f" id="f-monthbybox" hidden>Em que dia do mês<select id="f-monthby"></select></label>
       <div class="f" id="f-wdbox">Nos dias
         <div class="wdays" id="f-wdays" role="group" aria-label="Dias da semana">
           <button type="button" data-d="0" aria-label="Domingo">D</button>
@@ -152,7 +174,7 @@
       </div>
       <p class="repsum" id="f-repsum" hidden></p>
     </div>
-    <div class="f">Turno
+    <div class="f" id="f-turnobox">Turno
       <div class="turnos" id="f-turnos">
         <button type="button" data-t="m" aria-pressed="false">Manhã</button>
         <button type="button" data-t="t" aria-pressed="false">Tarde</button>
@@ -161,9 +183,10 @@
       </div>
     </div>
     <div class="row">
-      <label class="f">Início (opcional)<input id="f-start" type="time"></label>
-      <label class="f">Fim (opcional)<input id="f-end" type="time"></label>
+      <label class="f"><span id="f-startlab">Início (opcional)</span><input id="f-start" class="hora" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="hh:mm"></label>
+      <label class="f" id="f-endbox">Fim (opcional)<input id="f-end" class="hora" type="text" inputmode="numeric" autocomplete="off" maxlength="5" placeholder="hh:mm"></label>
     </div>
+    <p class="muted small" id="f-timehint" hidden></p>
     <div class="f" id="f-colorbox">Cor
       <div class="colors" id="f-colors" role="radiogroup" aria-label="Cor do compromisso"></div>
     </div>
@@ -176,6 +199,16 @@
         <label class="f">Local / clínica<input id="f-local" list="f-places" maxlength="60" autocomplete="off" placeholder="Ex.: Hospital X"></label>
       </div>
       <datalist id="f-places"></datalist>
+      <div class="f">Pagamento
+        <div class="seg seg-sm payseg" id="f-paymode" role="radiogroup" aria-label="Quando paga">
+          <button type="button" data-p="none" aria-pressed="true">Sem previsão</button>
+          <button type="button" data-p="date" aria-pressed="false">Numa data</button>
+          <button type="button" data-p="next" aria-pressed="false">Mês seguinte</button>
+        </div>
+      </div>
+      <label class="f" id="f-paydatebox" hidden>Data do pagamento<input id="f-paydate" type="date"></label>
+      <label class="f" id="f-paydaybox" hidden>Dia do pagamento no mês seguinte<input id="f-payday" type="number" inputmode="numeric" min="1" max="31" placeholder="Ex.: 10"></label>
+      <p class="muted small" id="f-paynote" hidden></p>
       <label class="tog"><input type="checkbox" id="f-pago"> Já recebi</label>
     </div>
     <label class="f">Observação<textarea id="f-notes" rows="2" maxlength="300"></textarea></label>

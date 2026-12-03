@@ -20,7 +20,7 @@ const S = {
   couple: null, invite: null,
   members: [],   // {user_id, nickname, color}
   events: [],    // normalizados
-  fin: {},       // valores dos MEUS plantões: event_id -> { amount, place, paid }
+  fin: {},       // valores dos MEUS plantões: event_id -> { amount, place, paid, payDate, payDay }
   view: "mine",
   period: (() => { try { return localStorage.getItem("don.period") || "month"; } catch { return "month"; } })(),
   cursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -46,7 +46,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v23";
+const APP_VERSION = "v24";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -175,10 +175,14 @@ async function loadAll() {
       S.sb.from("members").select("user_id, nickname, color, remind_minutes, morning_summary, notify_juntos").order("color"),
       S.sb.from("couples").select("invite_code").maybeSingle(),
       S.sb.from("events").select("*").order("date"),
-      S.sb.from("event_finance").select("event_id, amount, place, paid"),
+      S.sb.from("event_finance").select("event_id, amount, place, paid, pay_date, pay_day"),
     ]);
-    // valores: se o banco ainda não tem a tabela, só não mostra
-    if (!f.error) S.fin = Object.fromEntries(f.data.map((r) => [r.event_id, { amount: Number(r.amount) || 0, place: r.place || "", paid: !!r.paid }]));
+    // banco sem as colunas de pagamento (schema.sql antigo): carrega sem elas; sem a tabela, só não mostra
+    let fr = f;
+    if (f.error && missingColumn(f.error)) fr = await S.sb.from("event_finance").select("event_id, amount, place, paid");
+    if (!fr.error) S.fin = Object.fromEntries(fr.data.map((r) => [r.event_id, {
+      amount: Number(r.amount) || 0, place: r.place || "", paid: !!r.paid, payDate: r.pay_date || "", payDay: r.pay_day || null,
+    }]));
     if (m.error || e.error) notice("Sem conexão com os dados. Os compromissos aparecem quando a internet voltar.");
     else notice("");
     if (!m.error) S.members = m.data;
@@ -240,6 +244,10 @@ function startKey(e) {
 function sortEv(a, b) {
   return startKey(a) - startKey(b) || (a.end || "").localeCompare(b.end || "") || a.title.localeCompare(b.title, "pt-BR");
 }
+// lembrete: sem turno e sem hora de fim. Com hora, ocupa 30 min; sem hora, fica no topo do dia.
+// (plantão com valor não é lembrete, mesmo sem turno)
+const REMINDER_MIN = 30;
+const isReminder = (e) => !e.turnos.length && !e.end && !(e.id && S.fin[e.id]);
 
 /* ================= valores ================= */
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
@@ -253,19 +261,71 @@ function parseMoney(v) {
   return isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0;
 }
 const moneyInput = (n) => (n ? n.toFixed(2).replace(".", ",") : "");
-function finForm() { return { amount: parseMoney($("f-valor").value), place: $("f-local").value.trim().slice(0, 60), paid: $("f-pago").checked }; }
-// grava (ou apaga) os valores de vários compromissos; quem não tinha valor e continua sem não gera nenhuma chamada
-async function saveFinance(ids, f, editedId, paidById = {}) {
-  ids = ids.filter(Boolean);
-  if (!ids.length) return {};
+// pagamento "Mês seguinte": dia X do mês seguinte ao do plantão (dia 31 em mês curto cai no último dia)
+function nextMonthDay(date, day) {
+  const d = parse(date), y = d.getFullYear(), m = d.getMonth() + 1;
+  return ymd(new Date(y, m, Math.min(day, new Date(y, m + 1, 0).getDate())));
+}
+let fPay = "none";
+function finForm() {
+  const day = Math.floor(Number($("f-payday").value));
+  return {
+    amount: parseMoney($("f-valor").value), place: $("f-local").value.trim().slice(0, 60), paid: $("f-pago").checked,
+    payMode: fPay, payDate: $("f-paydate").value || "", payDay: day >= 1 && day <= 31 ? day : null,
+  };
+}
+// grava (ou apaga) os valores de vários compromissos ({id, date}); quem não tinha valor e continua sem não gera nenhuma chamada
+async function saveFinance(rows, f, editedId, paidById = {}) {
+  rows = rows.filter((r) => r && r.id);
+  if (!rows.length) return {};
+  const ids = rows.map((r) => r.id);
   const empty = !f.amount && !f.place;
   const had = ids.filter((id) => S.fin[id]);
   if (empty) return had.length ? await S.sb.from("event_finance").delete().in("event_id", had) : {};
-  const rows = ids.map((id) => ({
+  // as colunas de pagamento só vão quando usadas: assim salvar valores funciona mesmo com o banco antigo
+  const withPay = f.payMode !== "none" || had.some((id) => S.fin[id].payDate || S.fin[id].payDay);
+  const payOf = (date) => (f.payMode === "date" ? f.payDate || null : f.payMode === "next" && f.payDay ? nextMonthDay(date, f.payDay) : null);
+  const out = rows.map(({ id, date }) => ({
     event_id: id, amount: f.amount, place: f.place,
     paid: id in paidById ? paidById[id] : id === editedId ? f.paid : (S.fin[id] ? S.fin[id].paid : (ids.length === 1 ? f.paid : false)),
+    ...(withPay ? { pay_date: payOf(date), pay_day: f.payMode === "next" ? f.payDay : null } : {}),
   }));
-  return await S.sb.from("event_finance").upsert(rows, { onConflict: "event_id" });
+  return await S.sb.from("event_finance").upsert(out, { onConflict: "event_id" });
+}
+// situação do pagamento de um plantão ainda não recebido
+function payLabel(f) {
+  if (f.paid) return null;
+  if (!f.payDate) return { text: "sem previsão", late: false };
+  const late = f.payDate < ymd(new Date());
+  return { text: (late ? "atrasado · era " : "cai ") + shortDate(f.payDate), late };
+}
+// quanto falta receber, agrupado pelo mês em que o dinheiro cai (de todos os meses)
+function renderDue(M) {
+  const todayS = ymd(new Date());
+  const due = S.events.filter((e) => e.owner === S.me && !e.together && S.fin[e.id] && !S.fin[e.id].paid && S.fin[e.id].amount > 0);
+  if (!due.length) return;
+  const groups = new Map();
+  for (const e of due) {
+    const f = S.fin[e.id];
+    let key, label, cls = "";
+    if (!f.payDate) { key = "~"; label = "Sem previsão"; cls = "none"; }
+    else if (f.payDate < todayS) { key = "!"; label = "Atrasado"; cls = "late"; }
+    else { key = f.payDate.slice(0, 7); label = cap(parse(key + "-01").toLocaleDateString("pt-BR", { month: "long", year: "numeric" })); }
+    const g = groups.get(key) || { key, label, cls, n: 0, total: 0, places: new Set() };
+    g.n++; g.total += f.amount; if (f.place) g.places.add(f.place);
+    groups.set(key, g);
+  }
+  const box = el("div", "panel");
+  box.append(el("h3", "", "Quando o dinheiro cai"), el("div", "sub", "Tudo o que falta receber, de todos os meses"));
+  // "!" (atrasado) vem antes dos meses e "~" (sem previsão) depois
+  for (const g of [...groups.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
+    const row = el("div", "drow" + (g.cls ? " " + g.cls : ""));
+    const l = el("div", "dl");
+    l.append(el("b", "", g.label), el("span", "", `${g.n} ${g.n === 1 ? "plantão" : "plantões"}` + (g.places.size ? " · " + [...g.places].join(", ") : "")));
+    row.append(l, el("b", "", BRL.format(g.total)));
+    box.append(row);
+  }
+  M.append(box);
 }
 
 function renderMoney() {
@@ -287,8 +347,10 @@ function renderMoney() {
     const e = el("div", "panel");
     e.append(el("p", "empty", "Nenhum plantão com valor neste mês. Ao criar ou editar um compromisso, preencha “Valor” e “Local”."));
     M.append(e);
+    renderDue(M);
     return;
   }
+  renderDue(M);
 
   // por local
   const by = new Map();
@@ -323,7 +385,10 @@ function renderMoney() {
     const left = el("div", "mdate");
     left.append(el("b", "", String(d.getDate()).padStart(2, "0")), el("span", "", d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "")));
     const mid = el("div", "mmid");
-    mid.append(el("div", "t", e.title), el("div", "m", [f.place, e.start ? e.start + (e.end ? "–" + e.end : "") : (e.turnos.length === 3 ? "dia todo" : e.turnos.map((t) => TLABEL[t].toLowerCase()).join(" + "))].filter(Boolean).join(" · ")));
+    const meta = el("div", "m", [f.place, e.start ? e.start + (e.end ? "–" + e.end : "") : (e.turnos.length === 3 ? "dia todo" : e.turnos.map((t) => TLABEL[t].toLowerCase()).join(" + "))].filter(Boolean).join(" · "));
+    const pl = payLabel(f);
+    if (pl) { if (meta.textContent) meta.append(" · "); meta.append(el("span", pl.late ? "late" : "", pl.text)); }
+    mid.append(el("div", "t", e.title), meta);
     const right = el("div", "mright");
     right.append(el("b", "", BRL.format(f.amount)));
     const tg = el("button", "paidbtn", f.paid ? "Recebido ✓" : "Marcar recebido"); tg.type = "button";
@@ -351,7 +416,7 @@ function render() {
   $("money").hidden = !money;
   $("v-partner").textContent = p ? nameOf(p.user_id) : "Convidar";
   // na aba da outra pessoa, o "+" cria evento juntos (é o único jeito de pôr algo no calendário dela)
-  $("fab").hidden = money || (S.view === "partner" && !p);
+  $("fabs").hidden = money || (S.view === "partner" && !p);
   const otherSlot = p ? p.color : (slotOf(S.me) === "a" ? "b" : "a");
   const k = S.view === "partner" ? otherSlot : slotOf(S.me);
   const rs = document.documentElement.style;
@@ -431,7 +496,7 @@ const TURNO_RANGE = { m: [360, 720], t: [720, 1080], n: [1080, 1440] };
 function spanOf(e) {
   if (e.start) {
     const s0 = toMin(e.start);
-    let e1 = e.end ? toMin(e.end) : s0 + 60;
+    let e1 = e.end ? toMin(e.end) : s0 + (e.turnos.length ? 60 : REMINDER_MIN);
     if (e1 <= s0) e1 = 1440;            // termina depois da meia-noite: vai até o fim do dia
     return [s0, Math.min(e1, 1440)];
   }
@@ -486,7 +551,7 @@ function renderWeek() {
     for (const e of all[i]) {
       if (spanOf(e)) continue;
       anyAllDay = true;
-      const chip = el("button", "wk-chip", e.title); chip.type = "button";
+      const chip = el("button", "wk-chip", (isReminder(e) ? "🔔 " : "") + e.title); chip.type = "button";
       chip.style.setProperty("--c", cssColor(colorKey(e)));
       if (e.together || e.owner === S.me) chip.onclick = () => openForm(e);
       cell.append(chip);
@@ -508,13 +573,13 @@ function renderWeek() {
     const blocks = layoutCols(all[i].map((ev) => { const sp = spanOf(ev); return sp ? { ev, s: sp[0], e: sp[1] } : null; }).filter(Boolean));
     for (const x of blocks) {
       const ev = x.ev;
-      const blk = el("button", "wk-ev"); blk.type = "button";
+      const blk = el("button", "wk-ev" + ((x.e - x.s) < 45 ? " short" : "")); blk.type = "button";
       blk.style.top = ((x.s - h0 * 60) / 60) * HH + "px";
       blk.style.height = Math.max(18, ((x.e - x.s) / 60) * HH - 2) + "px";
       blk.style.left = `calc(${(x.c / x.n) * 100}% + 1px)`;
       blk.style.width = `calc(${100 / x.n}% - 2px)`;
       blk.style.setProperty("--c", cssColor(colorKey(ev)));
-      blk.append(el("b", "", ev.title));
+      blk.append(el("b", "", (isReminder(ev) ? "🔔 " : "") + ev.title));
       const tm = ev.start ? ev.start + (ev.end ? "–" + ev.end : "") : TURNOS.map(([k]) => k).filter((k) => ev.turnos.includes(k)).map((k) => TLABEL[k]).join(" + ");
       if ((x.e - x.s) >= 50) blk.append(el("span", "", tm));
       blk.title = `${ev.title} · ${tm}`;
@@ -590,7 +655,7 @@ function evButton(e) {
   if (editable) { b.type = "button"; b.onclick = () => openForm(e); }
   // coluna do horário, à esquerda
   const when = el("div", "when");
-  if (e.start) { when.append(el("b", "", e.start)); if (e.end) when.append(el("span", "", e.end)); }
+  if (e.start) { when.append(el("b", "", e.start)); if (e.end) when.append(el("span", "", e.end)); else if (isReminder(e)) when.append(el("span", "", "🔔")); }
   else if (e.turnos.length === 3) when.append(el("b", "small", "Dia todo"));
   else if (e.turnos.length) {
     // todos os turnos marcados: o primeiro em destaque, os outros embaixo (ex.: Manhã / + Tarde)
@@ -598,13 +663,14 @@ function evButton(e) {
     when.append(el("b", "small", TLABEL[ts[0]]));
     if (ts.length > 1) when.append(el("span", "", "+ " + ts.slice(1).map((k) => TLABEL[k]).join(" + ")));
   }
-  else when.append(el("b", "small", "—"));
+  else when.append(el("b", "small", isReminder(e) ? "🔔" : "—"));
   const dot = el("span", "dot");
   dot.style.background = cssColor(colorKey(e));
   const body = el("div"); body.style.minWidth = "0";
   body.append(el("div", "t", e.title));
   const meta = [];
   if (e.start && e.turnos.length && e.turnos.length < 3) meta.push(TURNOS.map(([k]) => k).filter((k) => e.turnos.includes(k)).map((t) => TLABEL[t]).join(" + "));
+  if (isReminder(e)) meta.push("Lembrete");
   if (e.together) meta.push("Juntos");
   if (e.series) meta.push("↻ repete");
   const fv = S.fin[e.id];
@@ -766,13 +832,13 @@ function renderPanel() {
     // visão Dia: organizada por turno
     TURNOS.forEach(([k, lab]) => {
       const g = el("div", "tgroup"); g.append(el("h4", "", lab));
-      const its = items.filter((e) => e.turnos.includes(k));
+      const its = items.filter((e) => turnosOf(e).includes(k));
       its.forEach((e) => g.append(evButton(e)));
       if (!its.length) g.append(el("p", "empty", "Livre"));
       list.append(g);
     });
-    const nt = items.filter((e) => !e.turnos.length);
-    if (nt.length) { const g = el("div", "tgroup"); g.append(el("h4", "", "Sem turno definido")); nt.forEach((e) => g.append(evButton(e))); list.append(g); }
+    const nt = items.filter((e) => !turnosOf(e).length);
+    if (nt.length) { const g = el("div", "tgroup"); g.append(el("h4", "", nt.every(isReminder) ? "Lembretes do dia" : "Sem horário")); nt.forEach((e) => g.append(evButton(e))); list.append(g); }
   } else items.forEach((e) => list.append(evButton(e)));
   P.append(list);
 }
@@ -784,6 +850,7 @@ function syncTurnos() {
     const t = b.dataset.t;
     b.setAttribute("aria-pressed", t === "all" ? fTurnos.size === 3 : fTurnos.has(t));
   });
+  timeHint();
   showConflicts();
 }
 document.querySelectorAll("#f-turnos button").forEach((b) => (b.onclick = () => {
@@ -792,8 +859,74 @@ document.querySelectorAll("#f-turnos button").forEach((b) => (b.onclick = () => 
   else if (fTurnos.has(t)) fTurnos.delete(t); else fTurnos.add(t);
   syncTurnos();
 }));
+/* ---------- horário digitado ---------- */
+// aceita "730", "0730", "7:30", "7h30", "19", "19h" → "07:30", "19:00". Devolve "" (vazio) ou null (inválido).
+function parseTime(v) {
+  const s = String(v || "").trim().toLowerCase().replace(/\s+/g, "");
+  if (!s) return "";
+  let h, m, x;
+  if ((x = s.match(/^(\d{1,2})[:h.,](\d{0,2})(min)?$/))) { h = +x[1]; m = x[2] ? +x[2] : 0; }
+  else if (/^\d{1,4}$/.test(s)) { if (s.length <= 2) { h = +s; m = 0; } else { h = +s.slice(0, -2); m = +s.slice(-2); } }
+  else return null;
+  return h > 23 || m > 59 ? null : pad(h) + ":" + pad(m);
+}
+const timeVal = (id) => parseTime($(id).value) || "";
+const addMin = (t, n) => { const x = (toMin(t) + n) % 1440; return pad(Math.floor(x / 60)) + ":" + pad(x % 60); };
+// enquanto digita: põe os dois-pontos sozinho (o teclado numérico do iPhone não tem ":")
+function typeTime(ev) {
+  const t = ev.target;
+  if (ev.inputType && ev.inputType.startsWith("delete")) return;
+  const v = t.value.replace(/[^\d:]/g, "");
+  let out;
+  if (v.includes(":")) { const [a, b = ""] = v.split(":"); out = a.slice(0, 2) + ":" + b.replace(/\D/g, "").slice(0, 2); }
+  else {
+    const d = v.slice(0, 4);
+    if (d.length === 1) out = Number(d) >= 3 ? d + ":" : d;                       // 7 → 7:
+    else if (d.length === 2) out = Number(d) <= 23 ? d + ":" : d[0] + ":" + d[1];   // 19 → 19: · 73 → 7:3
+    else if (d.length === 3) out = Number(d.slice(0, 2)) <= 23 ? d.slice(0, 2) + ":" + d[2] : d[0] + ":" + d.slice(1);
+    else out = d.slice(0, 2) + ":" + d.slice(2);
+  }
+  if (out !== t.value) t.value = out;
+}
+// ao sair do campo: deixa no formato 07:30 (ou marca como inválido)
+function settleTime(ev) {
+  const t = ev.target, v = parseTime(t.value);
+  if (v) t.value = v;
+  t.classList.toggle("bad", v === null);
+  timeHint();
+}
+for (const id of ["f-start", "f-end"]) {
+  $(id).addEventListener("input", typeTime);
+  $(id).addEventListener("change", settleTime);
+  $(id).addEventListener("focus", () => setTimeout(() => { try { $(id).select(); } catch {} }, 0));
+}
+let fKind = "ev"; // "ev" = compromisso, "lb" = lembrete
+function timeHint() {
+  const st = parseTime($("f-start").value), en = fKind === "lb" ? "" : parseTime($("f-end").value);
+  let txt = "", bad = false;
+  if (st === null || en === null) { txt = "Horário inválido. Escreva assim: 7:30, 0730 ou 19h."; bad = true; }
+  else if (fKind === "lb") txt = st ? `Ocupa 30 min no calendário (${st}–${addMin(st, REMINDER_MIN)}) e avisa na hora.` : "Sem hora, fica no topo do dia. Com hora, ocupa 30 min e avisa na hora.";
+  else if (!fTurnos.size && !en) txt = st ? `Sem turno e sem fim: vira lembrete de 30 min (${st}–${addMin(st, REMINDER_MIN)}).` : "Sem horário nem turno: vira lembrete 🔔 no topo do dia.";
+  const h = $("f-timehint");
+  h.textContent = txt; h.hidden = !txt; h.classList.toggle("bad", bad);
+}
+function setKind(k, byUser) {
+  fKind = k;
+  const lb = k === "lb";
+  document.querySelectorAll("#f-type button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === k));
+  $("ftitle").textContent = (S.editing ? "Editar " : "Novo ") + (lb ? "lembrete" : "compromisso");
+  $("f-title").placeholder = lb ? "Ex.: pagar a luz, ligar para a mãe" : "Ex.: Plantão, academia, jantar";
+  $("f-startlab").textContent = lb ? "Hora (opcional)" : "Início (opcional)";
+  $("f-turnobox").hidden = lb;
+  $("f-endbox").hidden = lb;
+  if (byUser && !lb && !fTurnos.size) autoTurno();
+  syncFinBox(); renderColors(); timeHint(); showConflicts();
+}
+document.querySelectorAll("#f-type button").forEach((b) => (b.onclick = () => setKind(b.dataset.k, true)));
+
 function autoTurno() {
-  const s = $("f-start").value, e = $("f-end").value;
+  if (fKind === "lb") return;
+  const s = timeVal("f-start"), e = timeVal("f-end");
   if (!s) return;
   const h = (v) => Number(v.split(":")[0]);
   const ts = (x) => (x < 12 ? "m" : x < 18 ? "t" : "n");
@@ -807,10 +940,10 @@ $("f-start").addEventListener("change", autoTurno);
 $("f-end").addEventListener("change", autoTurno);
 
 let fColor = "azul", colorTouched = false;
-function syncFinBox() { $("f-finbox").hidden = $("f-j").checked || (!!S.editing && S.editing.owner !== S.me); }
+function syncFinBox() { $("f-finbox").hidden = fKind === "lb" || $("f-j").checked || (!!S.editing && S.editing.owner !== S.me); }
 function renderColors() {
   // evento juntos é sempre amarelo: sem escolha de cor
-  $("f-colorbox").hidden = $("f-j").checked;
+  $("f-colorbox").hidden = $("f-j").checked || fKind === "lb";
   const box = $("f-colors"); box.replaceChildren();
   COLORS.forEach(([k, label]) => {
     const b = el("button"); b.type = "button";
@@ -838,6 +971,7 @@ $("f-title").addEventListener("input", () => {
   if (prev && S.fin[prev.id] && !$("f-valor").value && !$("f-local").value) {
     $("f-valor").value = moneyInput(S.fin[prev.id].amount);
     $("f-local").value = S.fin[prev.id].place;
+    if (S.fin[prev.id].payDay && fPay === "none") { $("f-payday").value = String(S.fin[prev.id].payDay); setPay("next"); }
   }
 });
 
@@ -854,7 +988,7 @@ function turnosOf(e) {
 function rangeOf(e) {
   if (!e.start) return null;
   const s = toMin(e.start);
-  let en = e.end ? toMin(e.end) : s + 60;
+  let en = e.end ? toMin(e.end) : s + (e.turnos && e.turnos.length ? 60 : REMINDER_MIN);
   if (en <= s) en += 1440;
   return [s, en];
 }
@@ -869,7 +1003,8 @@ function overlaps(a, b) {
 function formCandidates() {
   const date = $("f-date").value;
   if (!date) return [];
-  const base = { turnos: TURNOS.map(([k]) => k).filter((k) => fTurnos.has(k)), start: $("f-start").value || "", end: $("f-end").value || "" };
+  const lb = fKind === "lb";
+  const base = { turnos: lb ? [] : TURNOS.map(([k]) => k).filter((k) => fTurnos.has(k)), start: timeVal("f-start"), end: lb ? "" : timeVal("f-end") };
   const dates = S.editing && !ruleChanged() ? [date] : occurrences(regenStart());
   return dates.map((d) => ({ ...base, date: d }));
 }
@@ -880,9 +1015,10 @@ function findConflicts() {
   const pool = together ? S.events.filter((e) => !e.together) : S.events.filter((e) => e.together);
   const out = [];
   for (const c of formCandidates()) {
-    if (!turnosOf(c).length) continue;
+    if (!turnosOf(c).length || isReminder(c)) continue;   // lembrete não ocupa a agenda
     for (const e of pool) {
       if (S.editing && e.id === S.editing.id) continue;
+      if (isReminder(e)) continue;
       if (!together && owner !== S.me) continue;
       if (overlaps(c, e)) out.push(e);
     }
@@ -925,36 +1061,69 @@ const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, d.getDat
 const shortDate = (s) => parse(s).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 let fWdays = new Set(), fWdaysTouched = false, fScope = "one";
 
-// datas que serão criadas, conforme "Repetir" e "Termina"
-function occurrences(startOverride) {
-  const start = startOverride || $("f-date").value;
-  if (!start) return [];
-  const mode = $("f-rep").value;
-  if (mode === "none") return [start];
-  const s = parse(start);
-  const byCount = $("f-endmode").value === "count";
-  const count = Math.min(MAX_OCC, Math.max(1, Math.floor(Number($("f-count").value)) || 1));
-  const until = $("f-until").value ? parse($("f-until").value) : addMonths(s, 3);
+const UNIT_NAMES = { day: ["dia", "dias"], week: ["semana", "semanas"], month: ["mês", "meses"], year: ["ano", "anos"] };
+const WD_NAME = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
+const WD_SHORT = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+let fUntilTouched = false;
+// cada tipo de "Repetir" é um caso de "a cada N dias/semanas/meses/anos"
+function ruleShape(r) {
+  switch (r.mode) {
+    case "daily": return { unit: "day", every: 1 };
+    case "weekly": return { unit: "week", every: 1, wdays: r.wdays };
+    case "workdays": return { unit: "week", every: 1, wdays: [1, 2, 3, 4, 5] };
+    case "biweekly": return { unit: "week", every: 2 };
+    case "monthly": return { unit: "month", every: 1, monthBy: "day" };
+    case "yearly": return { unit: "year", every: 1 };
+    default: return { unit: UNIT_NAMES[r.unit] ? r.unit : "day", every: Math.max(1, Math.floor(r.every) || 1), wdays: r.wdays, monthBy: r.monthBy || "day" };
+  }
+}
+// até quando repetir, se a pessoa não escolher: 3 meses (dias e semanas), 1 ano (meses), 5 anos (anos)
+const defaultUntil = (unit, s) => addMonths(s, unit === "year" ? 60 : unit === "month" ? 12 : 3);
+// datas de uma regra a partir de um dia
+function datesFor(r, startStr) {
+  if (!startStr) return [];
+  if (!r) return [startStr];
+  const s = parse(startStr), sh = ruleShape(r), every = sh.every;
+  const byCount = r.end === "count";
+  const count = Math.min(MAX_OCC, Math.max(1, Math.floor(Number(r.count)) || 1));
+  const until = r.until ? parse(r.until) : defaultUntil(sh.unit, s);
   const out = [];
-  const finished = (d) => (byCount ? out.length >= count : d > until) || out.length >= MAX_OCC;
-  if (mode === "monthly") {
-    // mesmo dia todo mês; em meses mais curtos (ex.: dia 31), cai no último dia do mês
-    for (let i = 0; i < 400; i++) {
-      const y = s.getFullYear(), m = s.getMonth() + i;
-      const d = new Date(y, m, Math.min(s.getDate(), new Date(y, m + 1, 0).getDate()));
-      if (finished(d)) break;
+  const done = (d) => (byCount ? out.length >= count : d > until) || out.length >= MAX_OCC;
+  if (sh.unit === "day") {
+    for (let d = new Date(s), i = 0; i < 20000 && !done(d); d = addDays(d, every), i++) out.push(ymd(d));
+  } else if (sh.unit === "week") {
+    const days = new Set(sh.wdays && sh.wdays.length ? sh.wdays : [s.getDay()]);
+    for (let i = 0; i < 20000; i++) {
+      const d = addDays(s, i);
+      if (done(d)) break;
+      const week = Math.floor((s.getDay() + i) / 7); // semanas (domingo a sábado) desde a do início
+      if (week % every === 0 && days.has(d.getDay())) out.push(ymd(d));
+    }
+  } else if (sh.unit === "month") {
+    const wd = s.getDay(), nth = Math.ceil(s.getDate() / 7);
+    for (let i = 0; i < 1200; i += every) {
+      const y = s.getFullYear(), m = s.getMonth() + i, dim = new Date(y, m + 1, 0).getDate();
+      let day;
+      if (sh.monthBy === "nth") { day = 1 + ((wd - new Date(y, m, 1).getDay() + 7) % 7) + (nth - 1) * 7; if (day > dim) continue; }
+      else if (sh.monthBy === "last") day = dim - ((new Date(y, m, dim).getDay() - wd + 7) % 7);
+      else day = Math.min(s.getDate(), dim); // dia 31 em mês curto: último dia do mês
+      const d = new Date(y, m, day);
+      if (done(d)) break;
       out.push(ymd(d));
     }
   } else {
-    const stepDays = mode === "biweekly" ? 14 : 1;
-    const days = fWdays.size ? fWdays : new Set([s.getDay()]);
-    for (let d = new Date(s), i = 0; i < 3000; d = addDays(d, stepDays), i++) {
-      if (finished(d)) break;
-      if (mode === "weekly" && !days.has(d.getDay())) continue;
+    for (let i = 0; i < 200; i += every) {
+      const y = s.getFullYear() + i, m = s.getMonth();
+      const d = new Date(y, m, Math.min(s.getDate(), new Date(y, m + 1, 0).getDate())); // 29/02 → 28/02
+      if (done(d)) break;
       out.push(ymd(d));
     }
   }
   return out;
+}
+// datas que serão criadas, conforme "Repetir" e "Termina"
+function occurrences(startOverride) {
+  return datesFor(currentRule(), startOverride || $("f-date").value);
 }
 // regra atual do formulário (null = não repete)
 function currentRule() {
@@ -962,9 +1131,43 @@ function currentRule() {
   if (mode === "none") return null;
   const r = { mode, end: $("f-endmode").value };
   if (mode === "weekly") r.wdays = [...fWdays].sort();
+  if (mode === "custom") {
+    r.every = Math.min(99, Math.max(1, Math.floor(Number($("f-every").value)) || 1));
+    r.unit = $("f-unit").value;
+    if (r.unit === "week") r.wdays = [...fWdays].sort();
+    if (r.unit === "month") r.monthBy = $("f-monthby").value || "day";
+  }
   if (r.end === "count") r.count = Math.min(MAX_OCC, Math.max(1, Math.floor(Number($("f-count").value)) || 1));
   else r.until = $("f-until").value;
   return r;
+}
+// opções de "Em que dia do mês", conforme a data: dia 15 · 3ª quarta-feira · última quarta-feira
+function fillMonthBy(dateStr, keep) {
+  const sel = $("f-monthby");
+  if (!dateStr) return;
+  const d = parse(dateStr), wd = d.getDay(), dd = d.getDate(), nth = Math.ceil(dd / 7), masc = wd === 0 || wd === 6;
+  const dim = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
+  const opts = [["day", `Todo dia ${dd}` + (dd > 28 ? " (ou o último dia do mês)" : "")]];
+  if (nth <= 4) opts.push(["nth", `${masc ? "Todo" : "Toda"} ${nth}${masc ? "º" : "ª"} ${WD_NAME[wd]} do mês`]);
+  if (dd + 7 > dim) opts.push(["last", `${masc ? "Todo último" : "Toda última"} ${WD_NAME[wd]} do mês`]);
+  const cur = keep || sel.value || "day";
+  sel.replaceChildren(...opts.map(([v, t]) => { const o = document.createElement("option"); o.value = v; o.textContent = t; return o; }));
+  sel.value = opts.some(([v]) => v === cur) ? cur : "day";
+}
+// a regra personalizada, em palavras
+function ruleText(r) {
+  if (!r || r.mode !== "custom") return "";
+  const sh = ruleShape(r), n = sh.every;
+  if (sh.unit === "day") return n === 1 ? "Todo dia" : `A cada ${n} dias`;
+  if (sh.unit === "week") {
+    const wd = (sh.wdays && sh.wdays.length ? sh.wdays : [parse($("f-date").value).getDay()]).map(Number).sort((a, b) => a - b).map((x) => WD_SHORT[x]).join(", ");
+    return (n === 1 ? "Toda semana" : `A cada ${n} semanas`) + ": " + wd;
+  }
+  if (sh.unit === "month") {
+    const opt = [...$("f-monthby").options].find((o) => o.value === sh.monthBy);
+    return (n === 1 ? "Todo mês" : `A cada ${n} meses`) + (opt ? ", " + opt.textContent.charAt(0).toLowerCase() + opt.textContent.slice(1) : "");
+  }
+  return n === 1 ? "Todo ano" : `A cada ${n} anos`;
 }
 const ruleKey = (r) => JSON.stringify(r || null);
 let origRule = "null";
@@ -985,7 +1188,11 @@ function applyRuleToForm(r, startDate) {
   $("f-rep").value = r ? r.mode : "none";
   $("f-endmode").value = r && r.end === "count" ? "count" : "date";
   $("f-count").value = String(r && r.count ? r.count : 10);
-  $("f-until").value = r && r.until ? r.until : ymd(addMonths(parse(startDate), 3));
+  $("f-every").value = String(r && r.every ? r.every : 1);
+  $("f-unit").value = r && r.unit && UNIT_NAMES[r.unit] ? r.unit : "week";
+  fillMonthBy(startDate, (r && r.monthBy) || "day");
+  $("f-until").value = r && r.until ? r.until : ymd(defaultUntil(r ? ruleShape(r).unit : "day", parse(startDate)));
+  fUntilTouched = !!(r && r.until);
   fWdays = new Set(r && r.wdays ? r.wdays : [parse(startDate).getDay()]);
   fWdaysTouched = !!(r && r.wdays);
   syncWdays();
@@ -1000,7 +1207,15 @@ function updateRepUI() {
   const canEditRule = !e0 || e0.owner === S.me || e0.together;
   $("f-replabel").hidden = !canEditRule;
   $("f-repbox").hidden = !canEditRule || mode === "none";
-  $("f-wdbox").hidden = mode !== "weekly";
+  const custom = mode === "custom", unit = $("f-unit").value;
+  $("f-custombox").hidden = !custom;
+  $("f-wdbox").hidden = !(mode === "weekly" || (custom && unit === "week"));
+  $("f-monthbybox").hidden = !(custom && unit === "month");
+  const n = Math.max(1, Math.floor(Number($("f-every").value)) || 1);
+  [...$("f-unit").options].forEach((o) => (o.textContent = UNIT_NAMES[o.value][n === 1 ? 0 : 1]));
+  fillMonthBy($("f-date").value);
+  // "Até" acompanha o tipo de repetição enquanto a pessoa não escolher uma data
+  if (!fUntilTouched && mode !== "none" && $("f-date").value) $("f-until").value = ymd(defaultUntil(ruleShape(currentRule()).unit, parse($("f-date").value)));
   const byCount = $("f-endmode").value === "count";
   $("f-untilbox").hidden = byCount;
   $("f-countbox").hidden = !byCount;
@@ -1015,14 +1230,17 @@ function updateRepUI() {
     const occ = occurrences(regenStart());
     const range = occ.length ? `, de ${shortDate(occ[0])} a ${shortDate(occ[occ.length - 1])}` : "";
     const verb = e0 && e0.series ? "Vai refazer com " : e0 ? "Vai repetir: " : "Vai criar ";
+    const what = fKind === "lb" ? ["lembrete", "lembretes"] : ["compromisso", "compromissos"];
+    const rt = ruleText(currentRule());
     sum = !occ.length ? "Nenhuma data nesse intervalo. Ajuste o fim ou os dias."
-      : verb + (occ.length === 1 ? "1 compromisso" : `${occ.length} compromissos`) + range + (occ.length >= MAX_OCC ? " (máximo de 200)." : ".");
+      : (rt ? rt + ". " : "") + verb + (occ.length === 1 ? "1 " + what[0] : `${occ.length} ${what[1]}`) + range + (occ.length >= MAX_OCC ? " (máximo de 200)." : ".");
   } else if (e0 && e0.series && changed && mode === "none") {
     sum = fScope === "all" ? "Vai deixar só este compromisso e apagar os outros da série." : "Vai apagar os próximos e deixar este sem repetir.";
   }
   $("f-repsum").textContent = sum;
   $("f-repsum").hidden = !sum;
   showConflicts();
+  payNote();
 }
 // de que data a série (re)começa
 function regenStart() {
@@ -1042,11 +1260,13 @@ $("f-date").addEventListener("change", () => {
   const v = $("f-date").value;
   if (v) {
     if (!fWdaysTouched) { fWdays = new Set([parse(v).getDay()]); syncWdays(); }
-    if (!$("f-until").value || $("f-until").value < v) $("f-until").value = ymd(addMonths(parse(v), 3));
+    if (!$("f-until").value || $("f-until").value < v) fUntilTouched = false;
   }
   updateRepUI();
+  payNote();
 });
-for (const id of ["f-rep", "f-endmode", "f-until", "f-count"]) { $(id).addEventListener("change", updateRepUI); $(id).addEventListener("input", updateRepUI); }
+$("f-until").addEventListener("input", () => { fUntilTouched = true; });
+for (const id of ["f-rep", "f-endmode", "f-until", "f-count", "f-every", "f-unit", "f-monthby"]) { $(id).addEventListener("change", updateRepUI); $(id).addEventListener("input", updateRepUI); }
 function setScope(sc) {
   fScope = sc;
   document.querySelectorAll("#f-scope button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.s === sc));
@@ -1059,13 +1279,34 @@ function scopeEvents(e) {
   return S.events.filter((x) => x.series === e.series && (fScope === "all" || x.date >= e.date));
 }
 
-function openForm(e) {
+/* ---------- pagamento ---------- */
+function setPay(mode) {
+  fPay = mode;
+  document.querySelectorAll("#f-paymode button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.p === mode));
+  $("f-paydatebox").hidden = mode !== "date";
+  $("f-paydaybox").hidden = mode !== "next";
+  payNote();
+}
+function payNote() {
+  const day = Math.floor(Number($("f-payday").value)), date = $("f-date").value;
+  let t = "";
+  if (fPay === "next" && day >= 1 && day <= 31 && date) {
+    const ex = `o de ${shortDate(date)} cai em ${shortDate(nextMonthDay(date, day))}`;
+    const many = $("f-rep").value !== "none" || (S.editing && S.editing.series && fScope !== "one");
+    t = many ? `Cada plantão cai no dia ${day} do mês seguinte (${ex}).` : `Cai em ${shortDate(nextMonthDay(date, day))}.`;
+  } else if (fPay === "none") t = "Fica em “Sem previsão” na aba Valores até você escolher uma data.";
+  $("f-paynote").textContent = t; $("f-paynote").hidden = !t;
+}
+document.querySelectorAll("#f-paymode button").forEach((b) => (b.onclick = () => setPay(b.dataset.p)));
+$("f-payday").addEventListener("input", payNote);
+
+function openForm(e, kind) {
   S.editing = e || null;
-  $("ftitle").textContent = e ? "Editar compromisso" : "Novo compromisso";
   $("f-title").value = e?.title || "";
   $("f-date").value = e?.date || S.sel;
   $("f-start").value = e?.start || "";
   $("f-end").value = e?.end || "";
+  $("f-start").classList.remove("bad"); $("f-end").classList.remove("bad");
   $("f-notes").value = e?.notes || "";
   $("f-j").checked = e ? e.together : S.view === "partner";
   $("f-j").disabled = !!e && e.owner !== S.me;   // só o dono pode tirar o "juntos"
@@ -1074,7 +1315,9 @@ function openForm(e) {
   origRule = ruleKey(e ? currentRule() : null);
   $("f-scopebox").hidden = !(e && e.series);
   setScope("one");
-  fTurnos = new Set(e?.turnos || []); syncTurnos();
+  fTurnos = new Set(e?.turnos || []);
+  fKind = e ? (isReminder(e) ? "lb" : "ev") : (kind || "ev");
+  syncTurnos();
   colorTouched = false;
   fColor = e ? colorKey(e) : defaultColor($("f-j").checked, S.me);
   renderColors();
@@ -1083,11 +1326,15 @@ function openForm(e) {
   $("f-valor").value = fv ? moneyInput(fv.amount) : "";
   $("f-local").value = fv ? fv.place : "";
   $("f-pago").checked = !!(fv && fv.paid);
+  $("f-paydate").value = (fv && fv.payDate) || "";
+  $("f-payday").value = fv && fv.payDay ? String(fv.payDay) : "";
+  setPay(fv && fv.payDay ? "next" : fv && fv.payDate ? "date" : "none");
   const places = new Map();
   for (const x of Object.values(S.fin)) if (x.place) places.set(x.place, (places.get(x.place) || 0) + 1);
   $("f-places").replaceChildren(...[...places.entries()].sort((a, b) => b[1] - a[1]).map(([pl]) => { const o = document.createElement("option"); o.value = pl; return o; }));
-  syncFinBox();
+  setKind(fKind);
   updateRepUI();
+  payNote();
   $("f-del").hidden = !e; resetDel();
   msg("f-err", "");
   $("sheet").hidden = false;
@@ -1098,7 +1345,12 @@ $("s-cancel").onclick = closeSheets;
 for (const id of ["sheet", "settings", "delsheet"]) $(id).addEventListener("click", (ev) => { if (ev.target === $(id)) closeSheets(); });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeSheets(); });
 $("fab").onclick = () => openForm(null);
+$("fab-lb").onclick = () => openForm(null, "lb");
 
+function missingColumn(e) {
+  const m = (e?.message || "").toLowerCase();
+  return e?.code === "PGRST204" || e?.code === "42703" || (m.includes("column") && (m.includes("schema cache") || m.includes("does not exist")));
+}
 function dbError(e) {
   const m = (e?.message || "").toLowerCase();
   const code = e?.code ? ` (código ${e.code})` : "";
@@ -1117,34 +1369,46 @@ $("form").addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const title = $("f-title").value.trim();
   const date = $("f-date").value;
-  if (!title) return msg("f-err", "Dê um nome ao compromisso.", true);
+  const lb = fKind === "lb";
+  if (!title) return msg("f-err", lb ? "Escreva do que é o lembrete." : "Dê um nome ao compromisso.", true);
   if (!date) return msg("f-err", "Escolha a data.", true);
+  const st = parseTime($("f-start").value), en = lb ? "" : parseTime($("f-end").value);
+  if (st === null || en === null) return msg("f-err", "Horário inválido. Escreva assim: 7:30, 0730 ou 19h.", true);
+  if (en && !st) return msg("f-err", "Preencha também o horário de início.", true);
   const body = {
     title, date,
     together: $("f-j").checked,
-    turnos: TURNOS.map(([k]) => k).filter((k) => fTurnos.has(k)),
-    start_time: $("f-start").value || null,
-    end_time: $("f-end").value || null,
+    turnos: lb ? [] : TURNOS.map(([k]) => k).filter((k) => fTurnos.has(k)),
+    start_time: st || null,
+    end_time: en || null,
     notes: $("f-notes").value.trim(),
   };
   // guarda só cores escolhidas; a padrão acompanha a pessoa (se trocarem azul/rosa, muda junto)
   const owner = S.editing ? S.editing.owner : S.me;
   body.color = body.together || fColor === "mel" || fColor === defaultColor(false, owner) ? null : fColor;
-  $("f-save").disabled = true;
-  let res, finIds = [], paidById = {};
   const e0 = S.editing;
   const rule = currentRule();
-  const fin = body.together ? { amount: 0, place: "", paid: false } : finForm();
+  // lembrete não mexe nos valores (se já tinha, mantém); evento juntos não tem valores
+  const keep = e0 && S.fin[e0.id];
+  const fin = body.together ? { amount: 0, place: "", paid: false, payMode: "none" }
+    : !lb ? finForm()
+    : keep ? { ...keep, payMode: keep.payDay ? "next" : keep.payDate ? "date" : "none" } : null;
+  if (fin && !body.together && (fin.amount || fin.place) && !(e0 && e0.owner !== S.me)) {
+    if (fin.payMode === "next" && !fin.payDay) return msg("f-err", "Escreva o dia do pagamento (de 1 a 31).", true);
+    if (fin.payMode === "date" && !fin.payDate) return msg("f-err", "Escolha a data do pagamento, ou marque “Sem previsão”.", true);
+  }
+  $("f-save").disabled = true;
+  let res, finRows = [], paidById = {};
   if (e0 && ruleChanged()) {
     res = await saveWithNewRule(e0, body, rule);
-    finIds = res.finIds || [];
+    finRows = res.finRows || [];
     // o dia que está sendo editado fica com o "Já recebi" do formulário
     paidById = { ...(res.paidById || {}) };
-    for (const r of res.newRows || []) if (r.date === res.editedDate) paidById[r.id] = fin.paid;
+    for (const r of res.newRows || []) if (r.date === res.editedDate && fin) paidById[r.id] = fin.paid;
   } else if (e0 && (!e0.series || fScope === "one")) {
     res = await S.sb.from("events").update(body).eq("id", e0.id).select("id");
     if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
-    finIds = [e0.id];
+    finRows = [{ id: e0.id, date }];
   } else if (e0) {
     // série: muda os campos de todos; se a data mudou, desloca todos pelo mesmo número de dias
     const shift = Math.round((parse(date) - parse(e0.date)) / 864e5);
@@ -1153,7 +1417,7 @@ $("form").addEventListener("submit", async (ev) => {
     if (fScope === "next") q = q.gte("date", e0.date);
     res = await q.select("id, date");
     if (!res.error && !res.data?.length) res = { error: { code: "42501" } };
-    if (!res.error) finIds = res.data.map((r) => r.id);
+    if (!res.error) finRows = res.data.map((r) => ({ id: r.id, date: shift ? ymd(addDays(parse(r.date), shift)) : r.date }));
     if (!res.error && shift) {
       for (const r of res.data) {
         const r2 = await S.sb.from("events").update({ date: ymd(addDays(parse(r.date), shift)) }).eq("id", r.id);
@@ -1165,11 +1429,11 @@ $("form").addEventListener("submit", async (ev) => {
     if (!dates.length) { $("f-save").disabled = false; return msg("f-err", "Nenhuma data para criar. Ajuste a repetição.", true); }
     const series_id = dates.length > 1 ? newId() : null;
     // series_id e a regra só vão quando há repetição (assim, salvar um compromisso simples funciona mesmo em banco antigo)
-    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, ...(series_id ? { series_id, repeat_rule: rule } : {}) }))).select("id");
-    if (!res.error) finIds = (res.data || []).map((r) => r.id);
+    res = await S.sb.from("events").insert(dates.map((d) => ({ ...body, couple_id: S.couple, date: d, ...(series_id ? { series_id, repeat_rule: rule } : {}) }))).select("id, date");
+    if (!res.error) finRows = (res.data || []).map((r) => ({ id: r.id, date: r.date }));
   }
-  if (!res.error && finIds.length && !(e0 && e0.owner !== S.me)) {
-    const fr = await saveFinance(finIds, fin, e0 ? e0.id : null, paidById);
+  if (!res.error && fin && finRows.length && !(e0 && e0.owner !== S.me)) {
+    const fr = await saveFinance(finRows, fin, e0 ? e0.id : null, paidById);
     if (fr.error) res = fr;
   }
   $("f-save").disabled = false;
@@ -1191,7 +1455,7 @@ async function saveWithNewRule(e0, body, rule) {
     if (r1.error) return r1;
     const others = old.filter((x) => x.id !== e0.id).map((x) => x.id);
     const r2 = others.length ? await S.sb.from("events").delete().in("id", others) : r1;
-    return r2.error ? r2 : { finIds: [e0.id] };
+    return r2.error ? r2 : { finRows: [{ id: e0.id, date: body.date }] };
   }
   const dates = occurrences(regenStart());
   if (!dates.length) return { error: { message: "Nenhuma data para criar. Ajuste a repetição." } };
@@ -1205,7 +1469,7 @@ async function saveWithNewRule(e0, body, rule) {
   for (const r of ins.data || []) if (r.date in paidByDate) paidById[r.id] = paidByDate[r.date];
   const ids = old.map((x) => x.id);
   const del = ids.length ? await S.sb.from("events").delete().in("id", ids) : ins;
-  return del.error ? del : { finIds: (ins.data || []).map((r) => r.id), paidById, editedDate: body.date, newRows: ins.data || [] };
+  return del.error ? del : { finRows: (ins.data || []).map((r) => ({ id: r.id, date: r.date })), paidById, editedDate: body.date, newRows: ins.data || [] };
 }
 
 let delArmed = false, delTimer = null;

@@ -2,6 +2,7 @@
 //
 // Roda a cada 5 minutos (agendada pelo arquivo supabase/notificacoes.sql) e envia:
 //   • lembrete X minutos antes de cada compromisso com horário;
+//   • os lembretes (🔔) na hora marcada;
 //   • resumo do dia às 7h (seus compromissos, os eventos juntos e o que a outra pessoa tem);
 //   • aviso quando a outra pessoa marca ou altera um evento juntos.
 // Também atende o botão "Enviar notificação de teste" do app.
@@ -121,6 +122,8 @@ function when(e) {
   if (t.length === 3) return "dia todo";
   return t.map((k) => TLABEL[k]).join(" + ");
 }
+// lembrete: sem turno e sem hora de fim (com hora, ocupa 30 min)
+export const isReminder = (e) => !(e.turnos || []).length && !e.end_time;
 // conflito: mesmo dia e (horários que se cruzam, ou turnos em comum)
 function turnosOf(e) {
   if (e.turnos && e.turnos.length) return e.turnos;
@@ -133,12 +136,12 @@ function turnosOf(e) {
 function rangeOf(e) {
   if (!e.start_time) return null;
   const s = toMin(e.start_time);
-  let en = e.end_time ? toMin(e.end_time) : s + 60;
+  let en = e.end_time ? toMin(e.end_time) : s + ((e.turnos || []).length ? 60 : 30);
   if (en <= s) en += 1440;
   return [s, en];
 }
 export function overlaps(a, b) {
-  if (a.date !== b.date) return false;
+  if (a.date !== b.date || isReminder(a) || isReminder(b)) return false;
   const ra = rangeOf(a), rb = rangeOf(b);
   if (ra && rb) return ra[0] < rb[1] && rb[0] < ra[1];
   const tb = turnosOf(b);
@@ -198,10 +201,23 @@ export function planNotifications({ members, events, now }) {
     const partner = members.find((x) => x.couple_id === m.couple_id && x.user_id !== m.user_id);
     const pname = partner?.nickname || "Seu amor";
 
-    // 1) lembrete antes do horário
+    // 1a) lembretes (🔔): na hora marcada (o robô roda a cada 5 min; vale até 15 min depois)
+    for (const e of mine) {
+      if (!isReminder(e) || !e.start_time || e.date !== today) continue;
+      const late = nowMin - toMin(e.start_time);
+      if (late >= 0 && late < 15) {
+        out.push({
+          user_id: m.user_id,
+          key: `lembrete:${e.id}:${e.date}:${hm(e.start_time)}`,
+          message: { title: `🔔 ${e.title}`, body: [hm(e.start_time), e.together ? "juntos" : "", e.notes].filter(Boolean).join(" · "), tag: "lembrete-" + e.id },
+        });
+      }
+    }
+
+    // 1b) aviso antes dos compromissos com horário
     if (m.remind_minutes) {
       for (const e of mine) {
-        if (!e.start_time || (e.date !== today && e.date !== tomorrow)) continue;
+        if (isReminder(e) || !e.start_time || (e.date !== today && e.date !== tomorrow)) continue;
         const start = toMin(e.start_time) + (e.date === tomorrow ? 1440 : 0);
         const left = start - nowMin;
         if (left > 0 && left <= m.remind_minutes) {
@@ -219,7 +235,7 @@ export function planNotifications({ members, events, now }) {
       const todayMine = mine.filter((e) => e.date === today).sort(sortEv);
       const todayPartner = partner ? coupleEvents.filter((e) => !e.together && e.owner_id === partner.user_id && e.date === today).sort(sortEv) : [];
       if (todayMine.length || todayPartner.length) {
-        const lines = todayMine.map((e) => `${e.together ? "💛 " : ""}${e.title} (${when(e) || "sem horário"})`);
+        const lines = todayMine.map((e) => `${e.together ? "💛 " : ""}${isReminder(e) ? "🔔 " : ""}${e.title}${when(e) ? ` (${when(e)})` : isReminder(e) ? "" : " (sem horário)"}`);
         if (todayPartner.length) lines.push(`${pname}: ` + todayPartner.map((e) => `${e.title} (${when(e) || "sem horário"})`).join(", "));
         out.push({ user_id: m.user_id, key: `resumo:${today}`, message: { title: "Bom dia! Hoje no Don", body: lines.join("\n"), tag: "resumo-" + today } });
       }

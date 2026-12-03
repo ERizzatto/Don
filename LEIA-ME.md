@@ -62,6 +62,7 @@ Depois que vocês dois tiverem conta, vá no Supabase em **Authentication → Si
 
 Com isso, o Don avisa:
 - **antes de cada compromisso** que tenha horário (você escolhe quanto tempo antes);
+- **na hora exata de cada lembrete 🔔** que tenha horário;
 - **às 7h**, com um resumo do dia: seus compromissos, os eventos juntos e o que a outra pessoa tem;
 - **quando a outra pessoa marca ou muda um evento juntos**.
 
@@ -153,5 +154,8 @@ Todas essas regras foram testadas num Postgres local. Também foi testado que um
 - **O plano grátis do Supabase pausa o projeto depois de 7 dias sem nenhum uso.** Usando o app normalmente, isso não acontece. Se acontecer, entre no painel do Supabase e clique em **Restore**: os dados continuam lá.
 - **O e-mail de confirmação** sai do servidor de e-mail grátis do Supabase. Ele tem um limite baixo de envios por hora, mas para duas pessoas é suficiente. Se o e-mail não chegar, olhe no spam.
 - **Mudou o `schema.sql` numa versão nova?** Rode o arquivo inteiro de novo no SQL Editor. Ele atualiza o banco sem apagar nada.
+- **Mudou a função `notify` numa versão nova?** Abra a função no Supabase, cole o conteúdo novo de `supabase/functions/notify/index.ts` e clique em **Deploy**. Os segredos continuam lá.
+- **Lembretes 🔔:** um item sem horário de fim e sem turno é um lembrete. Ocupa 30 minutos no calendário, não conta como conflito e avisa na hora marcada. Sem horário, fica no topo do dia.
+- **Data de pagamento:** em cada plantão com valor dá para escolher "Sem previsão", "Numa data" ou "Mês seguinte" (um dia fixo do mês seguinte, calculado para cada plantão). Em Valores, o quadro "Quando o dinheiro cai" junta tudo por mês, com os atrasados no topo.
 - **Para atualizar o app:** envie os arquivos novos para o GitHub. Se mudar algo além do `config.js`, troque também `VERSION` em `sw.js` (por exemplo `v1` → `v2`), para o iPhone baixar a versão nova.
 - **Esqueceu a senha?** O app ainda não tem a opção de redefinir senha. Dá para redefinir pelo painel do Supabase, em **Authentication → Users**.

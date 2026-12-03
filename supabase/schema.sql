@@ -269,6 +269,14 @@ create table if not exists public.event_finance (
   paid       boolean not null default false,
   updated_at timestamptz not null default now()
 );
+-- data do pagamento (vazia = sem previsão) e, quando é "dia X do mês seguinte", o dia escolhido
+alter table public.event_finance add column if not exists pay_date date;
+alter table public.event_finance add column if not exists pay_day smallint;
+do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'event_finance_pay_day_check') then
+    alter table public.event_finance add constraint event_finance_pay_day_check check (pay_day between 1 and 31);
+  end if;
+end $$;
 alter table public.event_finance enable row level security;
 revoke all on public.event_finance from anon, authenticated;
 grant select, insert, update, delete on public.event_finance to authenticated;
