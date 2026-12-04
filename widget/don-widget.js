@@ -22,7 +22,7 @@ const APP_URL = "https://erizzatto.github.io/Don/";
 // ===========================================
 
 // Ao mudar este arquivo, aumente a VERSAO: é assim que os iPhones sabem que há novidade.
-const VERSAO = 3;
+const VERSAO = 4;
 const CODIGO_URL = "https://raw.githubusercontent.com/ERizzatto/Don/main/widget/don-widget.js";
 const FIM = "// ==== fim do widget Don ====";
 
@@ -160,41 +160,121 @@ async function load(s) {
 }
 
 /* ---------------- desenho ---------------- */
+// Visual "cartões": a data num bloco na cor da pessoa (com a carinha do Don) e cada compromisso num cartãozinho na cor dele.
+const WHITE = new Color("#FFFFFF");
+const SOFT_WHITE = new Color("#FFFFFF", 0.88);
+const EMPTY_BG = Color.dynamic(new Color("#EEF0F3"), new Color("#2C2C2E"));
 function text(stack, str, size, weight, color, lines = 1) {
   const t = stack.addText(str);
-  t.font = weight === "bold" ? Font.boldSystemFont(size) : weight === "semibold" ? Font.semiboldSystemFont(size)
-    : weight === "heavy" ? Font.heavyRoundedSystemFont(size) : weight === "medium" ? Font.mediumSystemFont(size) : Font.systemFont(size);
+  const F = {
+    bold: Font.boldSystemFont, semibold: Font.semiboldSystemFont, medium: Font.mediumSystemFont, heavy: Font.heavyRoundedSystemFont,
+    heavyR: Font.heavyRoundedSystemFont, boldR: Font.boldRoundedSystemFont, semiR: Font.semiboldRoundedSystemFont,
+  }[weight] || Font.systemFont;
+  t.font = F(size);
   t.textColor = color;
   t.lineLimit = lines;
   return t;
 }
-function dateBlock(stack, d, accent, label, big) {
-  const col = stack.addStack(); col.layoutVertically();
-  text(col, (label || WD[d.getDay()]), big ? 12 : 11, "bold", new Color(accent));
-  text(col, String(d.getDate()), big ? 36 : 30, "heavy", INK);
-  if (big) text(col, MES[d.getMonth()] + " " + d.getFullYear(), 11, "medium", MUTED);
-  return col;
+// mistura duas cores (f = 0 → a primeira; 1 → a segunda)
+function mix(hex, other, f) {
+  const a = hex.match(/\w\w/g).map((x) => parseInt(x, 16)), b = other.match(/\w\w/g).map((x) => parseInt(x, 16));
+  return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * f).toString(16).padStart(2, "0")).join("");
 }
-function eventRow(stack, x, data, compact) {
-  const r = stack.addStack(); r.layoutHorizontally(); r.centerAlignContent();
-  const bar = r.addStack(); bar.size = new Size(4, compact ? 28 : 32); bar.cornerRadius = 2; bar.backgroundColor = new Color(data.colorOf(x));
-  r.addSpacer(7);
-  const c = r.addStack(); c.layoutVertically();
-  text(c, (isReminder(x) ? "🔔 " : "") + x.title, compact ? 12 : 13, "semibold", INK);
-  const sub = c.addStack(); sub.layoutHorizontally(); sub.centerAlignContent();
+function paint(stack, hex) {
+  const g = new LinearGradient();
+  g.colors = [new Color(mix(hex, "#FFFFFF", 0.22)), new Color(mix(hex, "#000000", 0.05))];
+  g.locations = [0, 1];
+  g.startPoint = new Point(0, 0);
+  g.endPoint = new Point(0.7, 1);
+  stack.backgroundGradient = g;
+}
+// carinha do Don: baixa uma vez do site do app e guarda no iPhone
+async function donIcon() {
+  try {
+    const fm = FileManager.local();
+    const p = fm.joinPath(fm.cacheDirectory(), "don-icone.png");
+    if (fm.fileExists(p)) { const img = fm.readImage(p); if (img) return img; }
+    const r = new Request(APP_URL + "icons/icon-192.png");
+    r.timeoutInterval = 6;
+    const img = await r.loadImage();
+    if (r.response && r.response.statusCode === 200 && img) { fm.writeImage(p, img); return img; }
+  } catch (e) { /* sem a carinha, segue sem ela */ }
+  return null;
+}
+function avatar(stack, icon, size) {
+  if (!icon) return false;
+  const i = stack.addImage(icon);
+  i.imageSize = new Size(size, size);
+  i.cornerRadius = size / 2;
+  i.borderWidth = 1.5;
+  i.borderColor = SOFT_WHITE;
+  return true;
+}
+function eventCard(stack, x, data, small) {
+  const c = data.colorOf(x);
+  const card = stack.addStack(); card.layoutHorizontally(); card.centerAlignContent();
+  card.backgroundColor = Color.dynamic(new Color(c, 0.14), new Color(c, 0.28));
+  card.cornerRadius = small ? 9 : 10;
+  card.setPadding(small ? 3 : 4, 8, small ? 3 : 4, 6);
+  const col = card.addStack(); col.layoutVertically();
+  text(col, (isReminder(x) ? "🔔 " : "") + x.title, small ? 12 : 13, "semibold", INK);
+  const sub = col.addStack(); sub.layoutHorizontally(); sub.centerAlignContent();
   if (data.nowOn(x)) {
-    const b = sub.addStack(); b.backgroundColor = new Color(data.accent); b.cornerRadius = 4; b.setPadding(1, 4, 1, 4);
-    text(b, "agora", 9, "bold", Color.white());
+    const b = sub.addStack(); b.backgroundColor = new Color(c); b.cornerRadius = 4; b.setPadding(1, 4, 1, 4);
+    text(b, "agora", 9, "bold", WHITE);
     sub.addSpacer(4);
   }
-  text(sub, when(x), compact ? 10 : 11, "regular", MUTED);
-  r.addSpacer();
+  text(sub, "●", small ? 8 : 9, "bold", new Color(c));
+  sub.addSpacer(3);
+  text(sub, when(x), small ? 10 : 11, "medium", MUTED);
+  card.addSpacer();
+}
+function emptyCard(stack, msg) {
+  const card = stack.addStack(); card.layoutHorizontally(); card.centerAlignContent();
+  card.backgroundColor = EMPTY_BG; card.cornerRadius = 10; card.setPadding(7, 9, 7, 6);
+  text(card, msg, 12, "medium", MUTED);
+  card.addSpacer();
 }
 function sectionLabel(stack, s, data) {
-  text(stack, dayName(s, data.todayS).toUpperCase(), 10, "bold", MUTED);
+  const r = stack.addStack(); r.setPadding(0, 2, 0, 0);
+  text(r, dayName(s, data.todayS).toUpperCase(), 9.5, "bold", MUTED);
+}
+// bloco da data (médio): dia da semana, número, mês e, embaixo, a carinha do Don com de quem é a agenda
+function datePanel(row, d, accent, label, icon, who) {
+  const p = row.addStack(); p.layoutVertically(); p.size = new Size(88, 0);
+  p.cornerRadius = 15; p.setPadding(9, 10, 9, 8); paint(p, accent);
+  text(p, label || WD[d.getDay()], 12, "heavyR", SOFT_WHITE);
+  const n = text(p, String(d.getDate()), 42, "heavyR", WHITE); n.minimumScaleFactor = 0.7;
+  text(p, MES[d.getMonth()], 12, "semiR", SOFT_WHITE);
+  p.addSpacer();
+  const f = p.addStack(); f.layoutHorizontally(); f.centerAlignContent();
+  if (avatar(f, icon, 20)) f.addSpacer(5);
+  const t = text(f, who, 11, "boldR", WHITE); t.minimumScaleFactor = 0.7;
+  return p;
+}
+// faixa da data (pequeno e grande): tudo numa linha
+function dateBar(stack, d, accent, label, icon, who, big) {
+  const b = stack.addStack(); b.layoutHorizontally(); b.centerAlignContent();
+  b.cornerRadius = big ? 16 : 12; b.setPadding(big ? 9 : 6, big ? 12 : 9, big ? 9 : 6, big ? 10 : 7); paint(b, accent);
+  if (big) {
+    const col = b.addStack(); col.layoutVertically();
+    text(col, label || WD[d.getDay()], 12, "heavyR", SOFT_WHITE);
+    const l = col.addStack(); l.layoutHorizontally(); l.bottomAlignContent();
+    text(l, String(d.getDate()), 32, "heavyR", WHITE);
+    l.addSpacer(6); const m = l.addStack(); m.setPadding(0, 0, 5, 0); text(m, MES[d.getMonth()] + " " + d.getFullYear(), 13, "semiR", SOFT_WHITE);
+  } else {
+    const l = b.addStack(); l.layoutHorizontally(); l.bottomAlignContent();
+    const m = l.addStack(); m.setPadding(0, 0, 3, 0); text(m, label || WD[d.getDay()], 11, "heavyR", SOFT_WHITE);
+    l.addSpacer(5);
+    text(l, String(d.getDate()), 22, "heavyR", WHITE);
+  }
+  b.addSpacer();
+  if (big) { text(b, who, 12, "boldR", WHITE); b.addSpacer(6); }
+  if (!avatar(b, icon, big ? 30 : 26) && !big) text(b, who, 10, "boldR", WHITE);
+  return b;
 }
 
-function build(data) {
+function build(data, icon) {
   const w = new ListWidget();
   w.backgroundColor = BG;
   w.url = APP_URL;
@@ -202,71 +282,88 @@ function build(data) {
   const now = new Date();
 
   if (!data || data.error) {
-    w.setPadding(14, 14, 14, 14);
-    const h = w.addStack(); dateBlock(h, now, COLORS.azul, null, family !== "small");
-    w.addSpacer();
-    text(w, !data ? "Abra o app Scriptable e toque no script Don para entrar." : "Sem conexão agora. Tento de novo em breve.", 12, "medium", MUTED, 3);
+    const msg = !data ? "Abra o app Scriptable e toque no script Don para entrar." : "Sem conexão agora. Tento de novo em breve.";
+    if (family === "medium") {
+      w.setPadding(10, 10, 10, 10);
+      const row = w.addStack(); row.layoutHorizontally();
+      datePanel(row, now, COLORS.azul, null, icon, "Don");
+      row.addSpacer(10);
+      const right = row.addStack(); right.layoutVertically();
+      right.addSpacer(); text(right, msg, 12, "medium", MUTED, 4); right.addSpacer();
+    } else {
+      w.setPadding(11, 11, 11, 11);
+      dateBar(w, now, COLORS.azul, null, icon, "Don", family !== "small");
+      w.addSpacer(8);
+      text(w, msg, 12, "medium", MUTED, 4);
+      w.addSpacer();
+    }
     return w;
   }
   const focusD = parseD(data.focusS);
   const isTomorrow = data.focusS !== data.todayS;
+  const label = isTomorrow ? "AMANHÃ" : null;
+  const nada = isTomorrow ? "Nada amanhã 🐶" : "Nada hoje 🐶";
+  const quando = isTomorrow ? "amanhã" : "hoje";
 
   if (family === "small") {
-    w.setPadding(12, 12, 12, 12);
-    const h = w.addStack(); h.layoutHorizontally(); h.bottomAlignContent();
-    dateBlock(h, focusD, data.accent, isTomorrow ? "AMANHÃ" : null, false);
-    h.addSpacer();
+    w.setPadding(11, 11, 11, 11);
+    dateBar(w, focusD, data.accent, label, icon, data.title, false);
     w.addSpacer(6);
     if (!data.focus.length) {
-      text(w, isTomorrow ? "Nada amanhã 🐶" : "Nada hoje 🐶", 12, "medium", MUTED);
-      if (data.later.length) { w.addSpacer(4); text(w, dayName(data.later[0].date, data.todayS) + ": " + data.later[0].title, 11, "regular", MUTED, 2); }
+      emptyCard(w, nada);
+      if (data.later.length) { w.addSpacer(4); eventCard(w, data.later[0], data, true); }
     } else {
-      data.focus.slice(0, 2).forEach((x, i) => { if (i) w.addSpacer(5); eventRow(w, x, data, true); });
-      if (data.focus.length > 2) { w.addSpacer(3); text(w, `+${data.focus.length - 2} ${isTomorrow ? "amanhã" : "hoje"}`, 10, "semibold", MUTED); }
+      data.focus.slice(0, 2).forEach((x, i) => { if (i) w.addSpacer(4); eventCard(w, x, data, true); });
+      if (data.focus.length > 2) { w.addSpacer(3); const r = w.addStack(); r.setPadding(0, 2, 0, 0); text(r, `+${data.focus.length - 2} ${quando}`, 10, "semibold", MUTED); }
     }
     w.addSpacer();
     return w;
   }
 
   if (family === "medium") {
-    w.setPadding(14, 14, 14, 14);
+    w.setPadding(10, 10, 10, 10);
     const row = w.addStack(); row.layoutHorizontally(); row.topAlignContent();
-    const left = row.addStack(); left.layoutVertically(); left.size = new Size(74, 0);
-    dateBlock(left, focusD, data.accent, isTomorrow ? "AMANHÃ" : null, true);
-    left.addSpacer();
-    text(left, data.title, 10, "semibold", MUTED);
+    datePanel(row, focusD, data.accent, label, icon, data.title);
     row.addSpacer(10);
     const right = row.addStack(); right.layoutVertically();
-    let used = 0; const MAX = 3;
-    if (!data.focus.length) { text(right, isTomorrow ? "Nada amanhã 🐶" : "Nada hoje 🐶", 13, "medium", MUTED); used++; right.addSpacer(8); }
-    for (const x of data.focus.slice(0, MAX)) { if (used) right.addSpacer(6); eventRow(right, x, data, false); used++; }
-    if (data.focus.length > MAX) { right.addSpacer(3); text(right, `+${data.focus.length - MAX} mais`, 10, "semibold", MUTED); }
-    else if (used < MAX && data.later.length) {
-      right.addSpacer(8); sectionLabel(right, data.later[0].date, data); right.addSpacer(3);
-      for (const x of data.later.filter((y) => y.date === data.later[0].date).slice(0, MAX - used)) { eventRow(right, x, data, true); right.addSpacer(4); }
+    const MAX = 3; let used = 0;
+    if (!data.focus.length) { emptyCard(right, nada); used++; }
+    const show = data.focus.slice(0, MAX);
+    for (const x of show) { if (used) right.addSpacer(4); eventCard(right, x, data, false); used++; }
+    if (data.focus.length > MAX) {
+      right.addSpacer(3); const r = right.addStack(); r.setPadding(0, 2, 0, 0);
+      text(r, `+${data.focus.length - show.length} ${quando}`, 10, "semibold", MUTED);
+    } else if (used < MAX && data.later.length) {
+      right.addSpacer(4); sectionLabel(right, data.later[0].date, data); right.addSpacer(2);
+      data.later.filter((y) => y.date === data.later[0].date).slice(0, MAX - used).forEach((x, i) => { if (i) right.addSpacer(4); eventCard(right, x, data, false); });
     }
     right.addSpacer();
     return w;
   }
 
-  // grande
-  w.setPadding(16, 16, 16, 16);
-  const h = w.addStack(); h.layoutHorizontally(); h.bottomAlignContent();
-  dateBlock(h, focusD, data.accent, isTomorrow ? "AMANHÃ" : null, true);
-  h.addSpacer();
-  text(h, data.title, 11, "semibold", MUTED);
-  w.addSpacer(10);
-  // cabe ~6 linhas; o dia em foco tem prioridade
-  let rows = 0, labels = 0; const MAXR = 6;
-  if (!data.focus.length) { text(w, isTomorrow ? "Nada amanhã 🐶" : "Nada hoje 🐶", 13, "medium", MUTED); rows++; }
-  for (const x of data.focus.slice(0, 4)) { if (rows) w.addSpacer(6); eventRow(w, x, data, false); rows++; }
-  if (data.focus.length > 4) { w.addSpacer(3); text(w, `+${data.focus.length - 4} ${isTomorrow ? "amanhã" : "hoje"}`, 10, "semibold", MUTED); rows++; }
+  // grande: soma a altura aproximada de cada peça para não passar da borda
+  w.setPadding(14, 14, 14, 14);
+  dateBar(w, focusD, data.accent, label, icon, data.title, true);
+  w.addSpacer(8);
+  let room = 240;
+  const CARD = 37, SMALL = 33, GAP = 5, LABEL = 23, MORE = 16;
+  if (!data.focus.length) { emptyCard(w, nada); room -= 32; }
+  for (let i = 0; i < data.focus.length; i++) {
+    const need = (i ? GAP : 0) + CARD, rest = data.focus.length - i - 1;
+    if (need + (rest ? MORE : 0) > room) {
+      w.addSpacer(3); const r = w.addStack(); r.setPadding(0, 2, 0, 0);
+      text(r, `+${data.focus.length - i} ${quando}`, 10, "semibold", MUTED); room = 0; break;
+    }
+    if (i) w.addSpacer(GAP);
+    eventCard(w, data.focus[i], data, false); room -= need;
+  }
   let lastDay = null;
   for (const x of data.later) {
-    if (rows + labels * 0.6 >= MAXR) break;
-    if (x.date !== lastDay) { w.addSpacer(10); sectionLabel(w, x.date, data); w.addSpacer(4); lastDay = x.date; labels++; }
-    else w.addSpacer(5);
-    eventRow(w, x, data, true); rows++;
+    const need = (x.date !== lastDay ? LABEL : 4) + SMALL;
+    if (need > room) break;
+    if (x.date !== lastDay) { w.addSpacer(8); sectionLabel(w, x.date, data); w.addSpacer(3); lastDay = x.date; }
+    else w.addSpacer(4);
+    eventCard(w, x, data, true); room -= need;
   }
   w.addSpacer();
   return w;
@@ -319,7 +416,8 @@ const s = await session();
 if (s) {
   try { data = await load(s); } catch (e) { data = { error: true }; }
 }
-const widget = build(data);
+const icon = await donIcon();
+const widget = build(data, icon);
 if (config.runsInWidget) {
   Script.setWidget(widget);
   await autoUpdate(false);
