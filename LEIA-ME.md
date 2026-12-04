@@ -104,12 +104,12 @@ Cada um liga, desliga e ajusta isso em ⚙︎ Ajustes. Precisa de **iPhone com i
 Um site instalado no iPhone não pode virar widget; isso é limitação da Apple. O widget usa o app gratuito **Scriptable**.
 
 1. Instale o **Scriptable** pela App Store.
-2. No Safari do iPhone, abra
-   `https://raw.githubusercontent.com/ERizzatto/Don/main/widget/don-widget.js`,
-   segure o dedo no texto → **Selecionar Tudo** → **Copiar**.
-   - Ele já vem com os dados do seu Supabase e o endereço do app.
-3. No Scriptable, toque em **+**, cole o script inteiro e dê o nome **Don**.
-4. Toque no ▶︎ para rodar e entre com seu e-mail e senha do Don.
+2. Copie o conteúdo de `widget/instalar.js` (são poucas linhas).
+3. No Scriptable, toque em **+**, cole o instalador e toque no ▶︎.
+   - Ele baixa o widget do GitHub e cria sozinho um script chamado **Don**, já com os dados do seu Supabase e o endereço do app.
+   - Se aparecer "Não deu certo", confira a internet e toque no ▶︎ de novo.
+   - Depois, o instalador pode ser apagado.
+4. Volte para a lista de scripts, toque em **Don** e entre com seu e-mail e senha do Don.
    - A senha **não** fica guardada: só um código de acesso, no Keychain do iPhone.
 5. Na tela de início, segure num espaço vazio → **+** → **Scriptable** → escolha o tamanho → **Adicionar Widget**.
 6. Segure o widget → **Editar Widget**:
