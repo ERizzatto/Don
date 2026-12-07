@@ -46,7 +46,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v24";
+const APP_VERSION = "v25";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -164,6 +164,7 @@ function norm(r) {
     color: r.color || null,
     series: r.series_id || null,
     rule: r.repeat_rule || null,
+    done: r.done_at || null,
   };
 }
 let loading = null, reloadAgain = false;
@@ -229,9 +230,12 @@ function nameOf(uid) {
 }
 
 /* ================= consultas ================= */
-const mine = () => S.events.filter((e) => !e.together && e.owner === S.me);
-const theirs = () => { const p = partner(); return p ? S.events.filter((e) => !e.together && e.owner === p.user_id) : []; };
-const juntos = () => S.events.filter((e) => e.together);
+// lembretes marcados como feitos (✓) saem do calendário; ficam só em "feitos", no dia
+const isDone = (e) => !!e.done && isReminder(e);
+const mine = () => S.events.filter((e) => !e.together && e.owner === S.me && !isDone(e));
+const theirs = () => { const p = partner(); return p ? S.events.filter((e) => !e.together && e.owner === p.user_id && !isDone(e)) : []; };
+const juntos = () => S.events.filter((e) => e.together && !isDone(e));
+const doneOn = (ds, uid) => S.events.filter((e) => e.date === ds && isDone(e) && (e.together || e.owner === uid)).sort(sortEv);
 const onDate = (list, date) => list.filter((e) => e.date === date);
 // ordem cronológica: horário de início; sem horário, pelo início do turno; "dia todo" primeiro; sem nada, por último
 const TURNO_START = { m: 360, t: 720, n: 1080 };
@@ -678,7 +682,37 @@ function evButton(e) {
   if (meta.length) body.append(el("div", "m", meta.join(" · ")));
   if (e.notes) body.append(el("div", "m", e.notes));
   b.append(when, dot, body);
-  return editable ? makeSwipe(b, e) : b;
+  if (!editable) return b;
+  if (!isReminder(e)) return makeSwipe(b, e);
+  // lembrete: bolinha de ✓ à direita. Marcado, ele sai do calendário (dá para desfazer)
+  const line = el("div", "evline" + (e.done ? " done" : ""));
+  const ck = el("button", "check"); ck.type = "button";
+  ck.setAttribute("aria-pressed", e.done ? "true" : "false");
+  ck.setAttribute("aria-label", (e.done ? "Desmarcar: " : "Marcar como feito: ") + e.title);
+  ck.onclick = (ev) => {
+    ev.stopPropagation();
+    if (e.done) return markDone(e.id, false);
+    line.classList.add("checking"); ck.setAttribute("aria-pressed", "true");
+    setTimeout(() => markDone(e.id, true), 420);
+  };
+  line.append(b, ck);
+  return makeSwipe(line, e);
+}
+
+// marca/desmarca o ✓ de um lembrete: muda na tela na hora e grava no banco
+async function markDone(id, done) {
+  const cur = () => S.events.find((x) => x.id === id);
+  const e = cur(); if (!e) return;
+  const prev = e.done;
+  e.done = done ? new Date().toISOString() : null;
+  render();
+  if (done) showToast("Feito: " + e.title, "Desfazer", () => markDone(id, false));
+  const { error } = await S.sb.from("events").update({ done_at: e.done }).eq("id", id);
+  if (error) {
+    const x = cur(); if (x) x.done = prev;
+    render();
+    showToast(missingColumn(error) ? "Para usar o ✓, rode de novo o supabase/schema.sql no Supabase (veja o LEIA-ME)." : dbError(error));
+  }
 }
 
 /* ---------- deslizar para apagar (com "Desfazer") ---------- */
@@ -827,7 +861,9 @@ function renderPanel() {
   P.append(el("div", "sub", isMine ? "Seus compromissos e os eventos juntos" : "Compromissos de " + nameOf(partner().user_id) + " (só para ver) e os eventos juntos"));
   const list = el("div", "tlist");
   const items = onDate([...(isMine ? mine() : theirs()), ...juntos()], S.sel).sort(sortEv);
-  if (!items.length) list.append(el("p", "empty", isMine ? "Nada marcado. Toque em “+ Compromisso” para adicionar." : "Nada marcado neste dia."));
+  const done = doneOn(S.sel, isMine ? S.me : partner().user_id);
+  if (!items.length && done.length) list.append(el("p", "empty", "Tudo feito por aqui ✓"));
+  else if (!items.length) list.append(el("p", "empty", isMine ? "Nada marcado. Toque em “+ Compromisso” para adicionar." : "Nada marcado neste dia."));
   else if (S.period === "day") {
     // visão Dia: organizada por turno
     TURNOS.forEach(([k, lab]) => {
@@ -840,8 +876,16 @@ function renderPanel() {
     const nt = items.filter((e) => !turnosOf(e).length);
     if (nt.length) { const g = el("div", "tgroup"); g.append(el("h4", "", nt.every(isReminder) ? "Lembretes do dia" : "Sem horário")); nt.forEach((e) => g.append(evButton(e))); list.append(g); }
   } else items.forEach((e) => list.append(evButton(e)));
+  if (done.length) {
+    const d = el("details", "donebox");
+    d.append(el("summary", "", `✓ ${done.length} ${done.length > 1 ? "lembretes feitos" : "lembrete feito"}`));
+    const box = el("div", "tgroup"); done.forEach((e) => box.append(evButton(e))); d.append(box);
+    d.open = doneOpen; d.ontoggle = () => { doneOpen = d.open; };
+    list.append(d);
+  }
   P.append(list);
 }
+let doneOpen = false;
 
 /* ================= formulário ================= */
 let fTurnos = new Set();
@@ -1387,6 +1431,8 @@ $("form").addEventListener("submit", async (ev) => {
   const owner = S.editing ? S.editing.owner : S.me;
   body.color = body.together || fColor === "mel" || fColor === defaultColor(false, owner) ? null : fColor;
   const e0 = S.editing;
+  // um lembrete feito que virou compromisso volta a aparecer
+  if (e0?.done && (body.turnos.length || body.end_time)) body.done_at = null;
   const rule = currentRule();
   // lembrete não mexe nos valores (se já tinha, mantém); evento juntos não tem valores
   const keep = e0 && S.fin[e0.id];

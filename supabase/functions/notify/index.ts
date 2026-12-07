@@ -124,6 +124,8 @@ function when(e) {
 }
 // lembrete: sem turno e sem hora de fim (com hora, ocupa 30 min)
 export const isReminder = (e) => !(e.turnos || []).length && !e.end_time;
+// lembrete marcado como feito (✓): não avisa mais
+export const isDone = (e) => !!e.done_at && isReminder(e);
 // conflito: mesmo dia e (horários que se cruzam, ou turnos em comum)
 function turnosOf(e) {
   if (e.turnos && e.turnos.length) return e.turnos;
@@ -197,7 +199,7 @@ export function planNotifications({ members, events, now }) {
 
   for (const m of members) {
     const coupleEvents = events.filter((e) => e.couple_id === m.couple_id);
-    const mine = coupleEvents.filter((e) => e.together || e.owner_id === m.user_id);
+    const mine = coupleEvents.filter((e) => (e.together || e.owner_id === m.user_id) && !isDone(e));
     const partner = members.find((x) => x.couple_id === m.couple_id && x.user_id !== m.user_id);
     const pname = partner?.nickname || "Seu amor";
 
@@ -233,7 +235,7 @@ export function planNotifications({ members, events, now }) {
     // 2) resumo do dia, entre 7h e 8h
     if (m.morning_summary && nowMin >= 7 * 60 && nowMin < 8 * 60) {
       const todayMine = mine.filter((e) => e.date === today).sort(sortEv);
-      const todayPartner = partner ? coupleEvents.filter((e) => !e.together && e.owner_id === partner.user_id && e.date === today).sort(sortEv) : [];
+      const todayPartner = partner ? coupleEvents.filter((e) => !e.together && e.owner_id === partner.user_id && e.date === today && !isDone(e)).sort(sortEv) : [];
       if (todayMine.length || todayPartner.length) {
         const lines = todayMine.map((e) => `${e.together ? "💛 " : ""}${isReminder(e) ? "🔔 " : ""}${e.title}${when(e) ? ` (${when(e)})` : isReminder(e) ? "" : " (sem horário)"}`);
         if (todayPartner.length) lines.push(`${pname}: ` + todayPartner.map((e) => `${e.title} (${when(e) || "sem horário"})`).join(", "));
@@ -250,6 +252,12 @@ export function planNotifications({ members, events, now }) {
         if (ageMin > 120) continue;
         const isNew = Math.abs(Date.parse(e.updated_at) - Date.parse(e.created_at)) < 5000;
         const who = byId[e.updated_by]?.nickname || pname;
+        // a outra pessoa deu ✓ num lembrete juntos
+        if (isDone(e) && Math.abs(Date.parse(e.updated_at) - Date.parse(e.done_at)) < 5000) {
+          out.push({ user_id: m.user_id, key: `feito:${e.id}:${e.done_at}`, message: { title: `${who} fez ✓`, body: `🔔 ${e.title} · ${dayLabel(e.date, today)}`, tag: "juntos-" + e.id } });
+          continue;
+        }
+        if (isDone(e)) continue;
         const clash = coupleEvents.filter((x) => !x.together && x.owner_id === m.user_id && overlaps(e, x));
         const warn = clash.length ? "\n⚠️ Bate com: " + clash.map((x) => `${x.title} (${when(x)})`).join(", ") : "";
         out.push({
@@ -310,7 +318,11 @@ async function handle(req, env) {
   const couples = [...new Set(members.map((m) => m.couple_id))];
   if (!couples.length) return Response.json({ sent: 0 });
   const allMembers = await store.get(`members?select=user_id,couple_id,nickname,remind_minutes,morning_summary,notify_juntos&couple_id=in.(${couples.join(",")})`);
-  const events = await store.get(`events?select=id,couple_id,owner_id,together,title,date,turnos,start_time,end_time,notes,created_at,updated_at,updated_by&couple_id=in.(${couples.join(",")})&date=gte.${addDaysStr(now.date, -1)}&date=lte.${addDaysStr(now.date, 60)}`);
+  const evCols = "id,couple_id,owner_id,together,title,date,turnos,start_time,end_time,notes,created_at,updated_at,updated_by";
+  const evFilter = `&couple_id=in.(${couples.join(",")})&date=gte.${addDaysStr(now.date, -1)}&date=lte.${addDaysStr(now.date, 60)}`;
+  // banco ainda sem a coluna do ✓ (schema.sql antigo): lê sem ela
+  const events = await store.get(`events?select=${evCols},done_at${evFilter}`)
+    .catch((err) => String(err).includes("done_at") ? store.get(`events?select=${evCols}${evFilter}`) : Promise.reject(err));
 
   // quem não tem aparelho cadastrado entra só como "a outra pessoa" (nome e compromissos), sem receber nada
   const plan = planNotifications({

@@ -156,6 +156,7 @@ Todas essas regras foram testadas num Postgres local. Também foi testado que um
 - **Mudou o `schema.sql` numa versão nova?** Rode o arquivo inteiro de novo no SQL Editor. Ele atualiza o banco sem apagar nada.
 - **Mudou a função `notify` numa versão nova?** Abra a função no Supabase, cole o conteúdo novo de `supabase/functions/notify/index.ts` e clique em **Deploy**. Os segredos continuam lá.
 - **Lembretes 🔔:** um item sem horário de fim e sem turno é um lembrete. Ocupa 30 minutos no calendário, não conta como conflito e avisa na hora marcada. Sem horário, fica no topo do dia.
+  - Feito? Toque na bolinha ✓ ao lado dele. Ele sai do calendário, do widget e dos avisos, e fica em "lembretes feitos", no fim do dia, onde dá para desmarcar. Se um lembrete **juntos** for marcado, a outra pessoa recebe "fez ✓".
 - **Data de pagamento:** em cada plantão com valor dá para escolher "Sem previsão", "Numa data" ou "Mês seguinte" (um dia fixo do mês seguinte, calculado para cada plantão). Em Valores, o quadro "Quando o dinheiro cai" junta tudo por mês, com os atrasados no topo.
 - **Para atualizar o app:** envie os arquivos novos para o GitHub. Se mudar algo além do `config.js`, troque também `VERSION` em `sw.js` (por exemplo `v1` → `v2`), para o iPhone baixar a versão nova.
 - **Esqueceu a senha?** O app ainda não tem a opção de redefinir senha. Dá para redefinir pelo painel do Supabase, em **Authentication → Users**.

@@ -22,7 +22,7 @@ const APP_URL = "https://erizzatto.github.io/Don/";
 // ===========================================
 
 // Ao mudar este arquivo, aumente a VERSAO: é assim que os iPhones sabem que há novidade.
-const VERSAO = 4;
+const VERSAO = 5;
 const CODIGO_URL = "https://raw.githubusercontent.com/ERizzatto/Don/main/widget/don-widget.js";
 const FIM = "// ==== fim do widget Don ====";
 
@@ -128,12 +128,17 @@ async function load(s) {
   const now = new Date();
   const from = ymd(now);
   const to = new Date(now); to.setDate(to.getDate() + 14);
-  const [m, e] = await Promise.all([
+  const evPath = (cols) => `/rest/v1/events?select=${cols}&date=gte.${from}&date=lte.${ymd(to)}&order=date.asc`;
+  const COLS = "id,owner_id,together,title,date,turnos,start_time,end_time,color";
+  let [m, e] = await Promise.all([
     api("/rest/v1/members?select=user_id,nickname,color", { token: s.access_token }),
-    api(`/rest/v1/events?select=id,owner_id,together,title,date,turnos,start_time,end_time,color&date=gte.${from}&date=lte.${ymd(to)}&order=date.asc`, { token: s.access_token }),
+    api(evPath(COLS + ",done_at"), { token: s.access_token }),
   ]);
+  // banco ainda sem a coluna do ✓: lê sem ela
+  if (e.status === 400) e = await api(evPath(COLS), { token: s.access_token });
   if (m.status !== 200 || e.status !== 200) throw new Error("sem dados");
-  const members = m.json, events = e.json;
+  // lembretes com ✓ (feitos) não aparecem
+  const members = m.json, events = e.json.filter((x) => !(x.done_at && isReminder(x)));
   const mine = members.find((x) => x.user_id === me) || { color: "a", nickname: "Você" };
   const other = members.find((x) => x.user_id !== me);
   let list, title, accent;

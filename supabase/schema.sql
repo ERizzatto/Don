@@ -53,6 +53,8 @@ create index if not exists events_series on public.events (series_id) where seri
 
 -- regra de repetição da série (para poder alterá-la depois), ex.: {"mode":"weekly","wdays":[1,3],"end":"date","until":"2027-03-01"}
 alter table public.events add column if not exists repeat_rule jsonb;
+-- ✓ dos lembretes: quando foi marcado como feito (vazio = não feito)
+alter table public.events add column if not exists done_at timestamptz;
 do $$ begin
   alter table public.events add constraint events_repeat_rule_size check (repeat_rule is null or pg_column_size(repeat_rule) < 600);
 exception when duplicate_object then null; end $$;
@@ -98,7 +100,7 @@ create policy members_update_self on public.members for update to authenticated
 
 -- events
 grant select, insert, delete on public.events to authenticated;
-grant update (together, title, date, turnos, start_time, end_time, notes, color, series_id, repeat_rule) on public.events to authenticated;
+grant update (together, title, date, turnos, start_time, end_time, notes, color, series_id, repeat_rule, done_at) on public.events to authenticated;
 
 drop policy if exists events_read on public.events;
 create policy events_read on public.events for select to authenticated
@@ -123,6 +125,12 @@ returns trigger language plpgsql set search_path = '' as $$
 begin
   new.updated_at := now();
   new.updated_by := coalesce(auth.uid(), new.updated_by);
+  -- a hora do ✓ é a do servidor, não a do celular
+  if new.done_at is not null then
+    if tg_op = 'INSERT' then new.done_at := now();
+    elsif old.done_at is null then new.done_at := now();
+    end if;
+  end if;
   return new;
 end $$;
 drop trigger if exists events_touch on public.events;
