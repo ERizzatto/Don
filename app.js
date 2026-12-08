@@ -3,9 +3,13 @@
 const $ = (id) => document.getElementById(id);
 const TURNOS = [["m", "Manhã"], ["t", "Tarde"], ["n", "Noite"]];
 const TLABEL = { m: "Manhã", t: "Tarde", n: "Noite" };
-// amarelo ("mel") é exclusivo dos eventos juntos, por isso não aparece aqui
-const COLORS = [["vermelho","Vermelho"],["coral","Coral"],["laranja","Laranja"],["lima","Lima"],["verde","Verde"],["menta","Menta"],["turquesa","Turquesa"],["celeste","Celeste"],
-  ["azul","Azul"],["indigo","Índigo"],["roxo","Roxo"],["lilas","Lilás"],["rosa","Rosa"],["magenta","Magenta"],["marrom","Marrom"],["grafite","Grafite"]];
+// 10 cores fortes e 6 tons pastel; o "mel" (dourado) é exclusivo dos eventos juntos, por isso não aparece aqui
+const COLORS = [["vermelho","Vermelho"],["laranja","Laranja"],["amarelo","Amarelo"],["verde","Verde"],["azul","Azul"],["anil","Anil"],["violeta","Violeta"],["cinza","Cinza"],
+  ["preto","Preto"],["branco","Branco"],["rosa","Rosa"],["pessego","Pêssego"],["baunilha","Baunilha"],["menta","Menta"],["ceu","Céu"],["lavanda","Lavanda"]];
+// cores claras: no tema claro o fundo delas fica mais forte, para não sumir no branco
+const PALE = new Set(["branco", "rosa", "pessego", "baunilha", "menta", "ceu", "lavanda"]);
+// cores da paleta antiga (até a v25) → a nova mais parecida (o schema.sql também converte no banco)
+const OLD_COLOR = { coral: "vermelho", lima: "verde", turquesa: "ceu", celeste: "ceu", indigo: "anil", roxo: "violeta", lilas: "lavanda", magenta: "violeta", marrom: "pessego", grafite: "cinza" };
 const SLOT_COLOR = { a: "azul", b: "rosa" };
 const pad = (n) => String(n).padStart(2, "0");
 const ymd = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
@@ -46,7 +50,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v25";
+const APP_VERSION = "v26";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -218,10 +222,17 @@ function notice(text) { const n = $("notice"); n.textContent = text; n.hidden = 
 const meMember = () => S.members.find((m) => m.user_id === S.me);
 const partner = () => S.members.find((m) => m.user_id !== S.me) || null;
 const slotOf = (uid) => S.members.find((m) => m.user_id === uid)?.color || "a";
-// cor padrão: a da pessoa (azul/rosa) ou amarelo para eventos juntos
+// cor padrão: a da pessoa (azul/rosa) ou mel (dourado) para eventos juntos
 const defaultColor = (together, owner) => together ? "mel" : SLOT_COLOR[slotOf(owner)];
-const colorKey = (e) => e.color || defaultColor(e.together, e.owner);
+const colorKey = (e) => (e.color && (OLD_COLOR[e.color] || e.color)) || defaultColor(e.together, e.owner);
 const cssColor = (key) => `var(--c-${key})`;
+// pinta um elemento com a cor do compromisso: --c (a cor) e --e (o contorno: o branco ganha borda cinza no tema claro e o preto no escuro)
+function tint(node, key) {
+  node.style.setProperty("--c", cssColor(key));
+  node.style.setProperty("--e", `var(--e-${key}, var(--c-${key}))`);
+  node.classList.toggle("pale", PALE.has(key));
+  return node;
+}
 
 function nameOf(uid) {
   const m = S.members.find((x) => x.user_id === uid);
@@ -556,7 +567,7 @@ function renderWeek() {
       if (spanOf(e)) continue;
       anyAllDay = true;
       const chip = el("button", "wk-chip", (isReminder(e) ? "🔔 " : "") + e.title); chip.type = "button";
-      chip.style.setProperty("--c", cssColor(colorKey(e)));
+      tint(chip, colorKey(e));
       if (e.together || e.owner === S.me) chip.onclick = () => openForm(e);
       cell.append(chip);
     }
@@ -582,7 +593,7 @@ function renderWeek() {
       blk.style.height = Math.max(18, ((x.e - x.s) / 60) * HH - 2) + "px";
       blk.style.left = `calc(${(x.c / x.n) * 100}% + 1px)`;
       blk.style.width = `calc(${100 / x.n}% - 2px)`;
-      blk.style.setProperty("--c", cssColor(colorKey(ev)));
+      tint(blk, colorKey(ev));
       blk.append(el("b", "", (isReminder(ev) ? "🔔 " : "") + ev.title));
       const tm = ev.start ? ev.start + (ev.end ? "–" + ev.end : "") : TURNOS.map(([k]) => k).filter((k) => ev.turnos.includes(k)).map((k) => TLABEL[k]).join(" + ");
       if ((x.e - x.s) >= 50) blk.append(el("span", "", tm));
@@ -638,10 +649,10 @@ function renderGrid() {
     const items = onDate(M, ds).sort(sortEv);
     if (items.length) {
       const dots = el("div", "dots");
-      items.slice(0, 6).forEach((e) => { const i = el("i"); i.style.setProperty("--c", cssColor(colorKey(e))); dots.append(i); });
+      items.slice(0, 6).forEach((e) => dots.append(tint(el("i"), colorKey(e))));
       cell.append(dots);
       const chips = el("div", "chips");
-      items.slice(0, 3).forEach((e) => { const c = el("span", "chip", e.title); c.style.setProperty("--c", cssColor(colorKey(e))); chips.append(c); });
+      items.slice(0, 3).forEach((e) => chips.append(tint(el("span", "chip", e.title), colorKey(e))));
       if (items.length > 3) chips.append(el("span", "chip more", "+" + (items.length - 3)));
       cell.append(chips);
     }
@@ -668,8 +679,7 @@ function evButton(e) {
     if (ts.length > 1) when.append(el("span", "", "+ " + ts.slice(1).map((k) => TLABEL[k]).join(" + ")));
   }
   else when.append(el("b", "small", isReminder(e) ? "🔔" : "—"));
-  const dot = el("span", "dot");
-  dot.style.background = cssColor(colorKey(e));
+  const dot = tint(el("span", "dot"), colorKey(e));
   const body = el("div"); body.style.minWidth = "0";
   body.append(el("div", "t", e.title));
   const meta = [];
@@ -686,7 +696,7 @@ function evButton(e) {
   if (!isReminder(e)) return makeSwipe(b, e);
   // lembrete: bolinha de ✓ à direita. Marcado, ele sai do calendário (dá para desfazer)
   const line = el("div", "evline" + (e.done ? " done" : ""));
-  const ck = el("button", "check"); ck.type = "button";
+  const ck = el("button", "tick"); ck.type = "button";
   ck.setAttribute("aria-pressed", e.done ? "true" : "false");
   ck.setAttribute("aria-label", (e.done ? "Desmarcar: " : "Marcar como feito: ") + e.title);
   ck.onclick = (ev) => {
@@ -984,17 +994,25 @@ $("f-start").addEventListener("change", autoTurno);
 $("f-end").addEventListener("change", autoTurno);
 
 let fColor = "azul", colorTouched = false;
+// ✓ escuro nas cores claras e branco nas escuras (lê a cor do tema atual)
+function onColor(k) {
+  const m = /^#([0-9a-f]{6})$/i.exec(getComputedStyle(document.documentElement).getPropertyValue("--c-" + k).trim());
+  if (!m) return "#FFFFFF";
+  const n = parseInt(m[1], 16), lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
+  const lum = 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
+  return lum > 0.25 ? "#1F2328" : "#FFFFFF";
+}
 function syncFinBox() { $("f-finbox").hidden = fKind === "lb" || $("f-j").checked || (!!S.editing && S.editing.owner !== S.me); }
 function renderColors() {
-  // evento juntos é sempre amarelo: sem escolha de cor
+  // evento juntos é sempre mel (dourado): sem escolha de cor
   $("f-colorbox").hidden = $("f-j").checked || fKind === "lb";
   const box = $("f-colors"); box.replaceChildren();
   COLORS.forEach(([k, label]) => {
     const b = el("button"); b.type = "button";
     b.setAttribute("role", "radio"); b.setAttribute("aria-label", label);
     b.setAttribute("aria-checked", k === fColor);
-    b.style.setProperty("--c", cssColor(k));
-    if (k === fColor) b.textContent = "✓";
+    tint(b, k);
+    if (k === fColor) { b.textContent = "✓"; b.style.color = onColor(k); }
     b.onclick = () => { fColor = k; colorTouched = true; renderColors(); };
     box.append(b);
   });
@@ -1082,7 +1100,7 @@ function showConflicts() {
     const when = e.start ? e.start + (e.end ? "–" + e.end : "") : turnosOf(e).map((t) => TLABEL[t].toLowerCase()).join(" + ");
     const day = parse(e.date).toLocaleDateString("pt-BR", { weekday: "short", day: "numeric", month: "numeric" }).replace(".", "");
     const li = el("li");
-    const dot = el("i"); dot.style.setProperty("--c", cssColor(colorKey(e)));
+    const dot = tint(el("i"), colorKey(e));
     li.append(dot, document.createTextNode(`${who}: ${e.title} (${when}) · ${day}`));
     ul.append(li);
   });
@@ -1109,8 +1127,13 @@ const UNIT_NAMES = { day: ["dia", "dias"], week: ["semana", "semanas"], month: [
 const WD_NAME = ["domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"];
 const WD_SHORT = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 let fUntilTouched = false;
-// cada tipo de "Repetir" é um caso de "a cada N dias/semanas/meses/anos"
+// "Personalizar → Escolher os dias": os dias marcados no calendarinho e o mês que ele mostra
+let fDates = new Set(), fCalMonth = new Date();
+const isDatesRule = (r) => !!(r && r.mode === "custom" && r.unit === "dates");
+const datesMode = () => $("f-rep").value === "custom" && $("f-cmode").querySelector('[data-m="dates"]').getAttribute("aria-pressed") === "true";
+// cada tipo de "Repetir" é um caso de "a cada N dias/semanas/meses/anos" (ou uma lista de dias escolhidos)
 function ruleShape(r) {
+  if (isDatesRule(r)) return { unit: "dates", every: 1, dates: Array.isArray(r.dates) ? r.dates : [] };
   switch (r.mode) {
     case "daily": return { unit: "day", every: 1 };
     case "weekly": return { unit: "week", every: 1, wdays: r.wdays };
@@ -1128,6 +1151,8 @@ function datesFor(r, startStr) {
   if (!startStr) return [];
   if (!r) return [startStr];
   const s = parse(startStr), sh = ruleShape(r), every = sh.every;
+  // dias escolhidos um a um: os marcados, a partir do início
+  if (sh.unit === "dates") return [...new Set(sh.dates)].filter((d) => /^\d{4}-\d\d-\d\d$/.test(d) && d >= startStr).sort().slice(0, MAX_OCC);
   const byCount = r.end === "count";
   const count = Math.min(MAX_OCC, Math.max(1, Math.floor(Number(r.count)) || 1));
   const until = r.until ? parse(r.until) : defaultUntil(sh.unit, s);
@@ -1173,6 +1198,7 @@ function occurrences(startOverride) {
 function currentRule() {
   const mode = $("f-rep").value;
   if (mode === "none") return null;
+  if (datesMode()) return { mode: "custom", unit: "dates", dates: [...fDates].sort().slice(0, MAX_OCC) };
   const r = { mode, end: $("f-endmode").value };
   if (mode === "weekly") r.wdays = [...fWdays].sort();
   if (mode === "custom") {
@@ -1198,10 +1224,20 @@ function fillMonthBy(dateStr, keep) {
   sel.replaceChildren(...opts.map(([v, t]) => { const o = document.createElement("option"); o.value = v; o.textContent = t; return o; }));
   sel.value = opts.some(([v]) => v === cur) ? cur : "day";
 }
+// lista de dias em palavras: "15, 16 e 17/12" ou "30/12, 31/12 e 2/1"
+function datesText(list) {
+  const sameMonth = list.every((d) => d.slice(0, 7) === list[0].slice(0, 7));
+  const fmt = (d) => String(Number(d.slice(8))) + (sameMonth ? "" : "/" + Number(d.slice(5, 7)));
+  const shown = list.slice(0, 10).map(fmt);
+  const tail = sameMonth ? "/" + Number(list[0].slice(5, 7)) : "";
+  if (list.length > 10) return shown.join(", ") + tail + " e mais " + (list.length - 10);
+  return (shown.length > 1 ? shown.slice(0, -1).join(", ") + " e " + shown[shown.length - 1] : shown[0]) + tail;
+}
 // a regra personalizada, em palavras
 function ruleText(r) {
   if (!r || r.mode !== "custom") return "";
   const sh = ruleShape(r), n = sh.every;
+  if (sh.unit === "dates") { const l = [...new Set(sh.dates)].sort(); return l.length ? (l.length === 1 ? "Dia " : "Dias ") + datesText(l) : ""; }
   if (sh.unit === "day") return n === 1 ? "Todo dia" : `A cada ${n} dias`;
   if (sh.unit === "week") {
     const wd = (sh.wdays && sh.wdays.length ? sh.wdays : [parse($("f-date").value).getDay()]).map(Number).sort((a, b) => a - b).map((x) => WD_SHORT[x]).join(", ");
@@ -1228,8 +1264,11 @@ function inferRule(list) {
   if (monthly) return { mode: "monthly", end: "date", until: last };
   return { mode: "weekly", wdays: [...new Set(ds.map((d) => d.getDay()))].sort(), end: "date", until: last };
 }
-function applyRuleToForm(r, startDate) {
+function applyRuleToForm(r, startDate, seriesDates) {
   $("f-rep").value = r ? r.mode : "none";
+  // "Escolher os dias": começa com os dias da série (ou só com a data do formulário)
+  fDates = new Set(isDatesRule(r) ? r.dates : seriesDates && seriesDates.length ? seriesDates : [startDate]);
+  setCmode(isDatesRule(r) ? "dates" : "every", true);
   $("f-endmode").value = r && r.end === "count" ? "count" : "date";
   $("f-count").value = String(r && r.count ? r.count : 10);
   $("f-every").value = String(r && r.every ? r.every : 1);
@@ -1243,6 +1282,49 @@ function applyRuleToForm(r, startDate) {
 }
 const ruleChanged = () => !!S.editing && ruleKey(currentRule()) !== origRule;
 
+/* ---------- "Escolher os dias" ---------- */
+function setCmode(m, quiet) {
+  $("f-cmode").querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.m === m));
+  if (m === "dates") {
+    // um dia só (ou nenhum): começa pela data do formulário
+    if (fDates.size <= 1 && $("f-date").value) fDates = new Set([$("f-date").value]);
+    const first = [...fDates].sort()[0] || $("f-date").value;
+    if (first) { const d = parse(first); fCalMonth = new Date(d.getFullYear(), d.getMonth(), 1); }
+    syncDateField();
+    renderMcal();
+  }
+  if (!quiet) updateRepUI();
+}
+// num compromisso novo, a "Data" é o primeiro dia escolhido
+function syncDateField() {
+  const first = [...fDates].sort()[0];
+  if (!S.editing && first && $("f-date").value !== first) $("f-date").value = first;
+}
+function renderMcal() {
+  const m = fCalMonth, y = m.getFullYear(), mo = m.getMonth();
+  $("f-mtitle").textContent = cap(m.toLocaleDateString("pt-BR", { month: "long", year: "numeric" }));
+  const grid = $("f-mgrid"); grid.replaceChildren();
+  ["D", "S", "T", "Q", "Q", "S", "S"].forEach((x) => grid.append(el("span", "mcal-wd", x)));
+  for (let i = 0; i < new Date(y, mo, 1).getDay(); i++) grid.append(el("span"));
+  const today = ymd(new Date()), dim = new Date(y, mo + 1, 0).getDate();
+  for (let d = 1; d <= dim; d++) {
+    const ds = ymd(new Date(y, mo, d));
+    const b = el("button", ds === today ? "today" : "", String(d)); b.type = "button";
+    b.dataset.d = ds;
+    b.setAttribute("aria-pressed", fDates.has(ds));
+    b.setAttribute("aria-label", parse(ds).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" }));
+    b.onclick = () => {
+      if (fDates.has(ds)) { if (fDates.size === 1) return; fDates.delete(ds); } // pelo menos um dia
+      else if (fDates.size < MAX_OCC) fDates.add(ds);
+      syncDateField(); renderMcal(); updateRepUI();
+    };
+    grid.append(b);
+  }
+}
+$("f-cmode").querySelectorAll("button").forEach((b) => (b.onclick = () => setCmode(b.dataset.m)));
+$("f-mprev").onclick = () => { fCalMonth = new Date(fCalMonth.getFullYear(), fCalMonth.getMonth() - 1, 1); renderMcal(); };
+$("f-mnext").onclick = () => { fCalMonth = new Date(fCalMonth.getFullYear(), fCalMonth.getMonth() + 1, 1); renderMcal(); };
+
 function syncWdays() {
   document.querySelectorAll("#f-wdays button").forEach((b) => b.setAttribute("aria-pressed", fWdays.has(Number(b.dataset.d))));
 }
@@ -1251,10 +1333,13 @@ function updateRepUI() {
   const canEditRule = !e0 || e0.owner === S.me || e0.together;
   $("f-replabel").hidden = !canEditRule;
   $("f-repbox").hidden = !canEditRule || mode === "none";
-  const custom = mode === "custom", unit = $("f-unit").value;
-  $("f-custombox").hidden = !custom;
-  $("f-wdbox").hidden = !(mode === "weekly" || (custom && unit === "week"));
-  $("f-monthbybox").hidden = !(custom && unit === "month");
+  const custom = mode === "custom", unit = $("f-unit").value, dm = datesMode();
+  $("f-cmode").hidden = !custom;
+  $("f-custombox").hidden = !custom || dm;
+  $("f-datesbox").hidden = !dm;
+  $("f-endrow").hidden = dm;
+  $("f-wdbox").hidden = dm || !(mode === "weekly" || (custom && unit === "week"));
+  $("f-monthbybox").hidden = dm || !(custom && unit === "month");
   const n = Math.max(1, Math.floor(Number($("f-every").value)) || 1);
   [...$("f-unit").options].forEach((o) => (o.textContent = UNIT_NAMES[o.value][n === 1 ? 0 : 1]));
   fillMonthBy($("f-date").value);
@@ -1267,16 +1352,18 @@ function updateRepUI() {
   // mudar a repetição de uma série não vale para "só este"
   const oneBtn = document.querySelector('#f-scope [data-s="one"]');
   oneBtn.disabled = changed;
-  if (changed && fScope === "one") setScope("next");
+  // dias escolhidos: o normal é refazer a série toda com os dias marcados
+  if (changed && fScope === "one") setScope(dm ? "all" : "next");
   $("f-scopenote").hidden = !(changed && e0 && e0.series);
   let sum = "";
   if (mode !== "none" && (!e0 || changed)) {
     const occ = occurrences(regenStart());
-    const range = occ.length ? `, de ${shortDate(occ[0])} a ${shortDate(occ[occ.length - 1])}` : "";
+    const range = occ.length && !dm ? `, de ${shortDate(occ[0])} a ${shortDate(occ[occ.length - 1])}` : "";
     const verb = e0 && e0.series ? "Vai refazer com " : e0 ? "Vai repetir: " : "Vai criar ";
     const what = fKind === "lb" ? ["lembrete", "lembretes"] : ["compromisso", "compromissos"];
-    const rt = ruleText(currentRule());
-    sum = !occ.length ? "Nenhuma data nesse intervalo. Ajuste o fim ou os dias."
+    // dias escolhidos: lista só os que vão ser (re)feitos
+    const rt = dm ? (occ.length ? (occ.length === 1 ? "Dia " : "Dias ") + datesText(occ) : "") : ruleText(currentRule());
+    sum = !occ.length ? (dm ? "Nenhum dia escolhido a partir desta data." : "Nenhuma data nesse intervalo. Ajuste o fim ou os dias.")
       : (rt ? rt + ". " : "") + verb + (occ.length === 1 ? "1 " + what[0] : `${occ.length} ${what[1]}`) + range + (occ.length >= MAX_OCC ? " (máximo de 200)." : ".");
   } else if (e0 && e0.series && changed && mode === "none") {
     sum = fScope === "all" ? "Vai deixar só este compromisso e apagar os outros da série." : "Vai apagar os próximos e deixar este sem repetir.";
@@ -1289,6 +1376,8 @@ function updateRepUI() {
 // de que data a série (re)começa
 function regenStart() {
   const date = $("f-date").value, e0 = S.editing;
+  // dias escolhidos: todos os marcados (em "Este e os próximos", só a partir deste)
+  if (datesMode() && (!e0 || !e0.series || fScope === "all")) return [...fDates].sort()[0] || date;
   if (!e0 || !e0.series || fScope !== "all") return date;
   const first = seriesOf(e0)[0];
   const shift = Math.round((parse(date) - parse(e0.date)) / 864e5);
@@ -1302,6 +1391,12 @@ document.querySelectorAll("#f-wdays button").forEach((b) => (b.onclick = () => {
 }));
 $("f-date").addEventListener("change", () => {
   const v = $("f-date").value;
+  if (v && datesMode() && !S.editing) {
+    // num compromisso novo, a data escolhida entra na lista (se só havia um dia, troca)
+    if (fDates.size <= 1) fDates = new Set([v]); else fDates.add(v);
+    const d = parse(v); fCalMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+    syncDateField(); renderMcal();
+  }
   if (v) {
     if (!fWdaysTouched) { fWdays = new Set([parse(v).getDay()]); syncWdays(); }
     if (!$("f-until").value || $("f-until").value < v) fUntilTouched = false;
@@ -1354,8 +1449,11 @@ function openForm(e, kind) {
   $("f-notes").value = e?.notes || "";
   $("f-j").checked = e ? e.together : S.view === "partner";
   $("f-j").disabled = !!e && e.owner !== S.me;   // só o dono pode tirar o "juntos"
-  const rule0 = e ? (e.series ? (e.rule || inferRule(seriesOf(e))) : null) : null;
-  applyRuleToForm(rule0, $("f-date").value);
+  let rule0 = e ? (e.series ? (e.rule || inferRule(seriesOf(e))) : null) : null;
+  const sDates = e && e.series ? seriesOf(e).map((x) => x.date) : null;
+  // dias escolhidos: valem os que a série tem hoje (algum pode ter sido apagado sozinho)
+  if (isDatesRule(rule0)) rule0 = { ...rule0, dates: sDates };
+  applyRuleToForm(rule0, $("f-date").value, sDates);
   origRule = ruleKey(e ? currentRule() : null);
   $("f-scopebox").hidden = !(e && e.series);
   setScope("one");
@@ -1403,7 +1501,9 @@ function dbError(e) {
   if (e?.code === "PGRST204" || e?.code === "PGRST205" || e?.code === "42P01" || e?.code === "42703" || (m.includes("column") && (m.includes("schema cache") || m.includes("does not exist"))))
     return "O banco do Don está desatualizado. No Supabase, rode de novo o arquivo supabase/schema.sql (SQL Editor) e tente outra vez." + code;
   if (e?.code === "42501" || m.includes("row-level")) return "Você não tem permissão para mudar esse compromisso." + code;
-  if (m.includes("events_mel_only_juntos")) return "Amarelo é só para eventos juntos. Escolha outra cor." + code;
+  if (m.includes("events_mel_only_juntos")) return "O dourado é só para eventos juntos. Escolha outra cor." + code;
+  // cor nova num banco que ainda tem a paleta antiga
+  if (m.includes("events_color_check")) return "O banco do Don ainda tem as cores antigas. No Supabase, rode de novo o arquivo supabase/schema.sql (SQL Editor) e tente outra vez." + code;
   if (m.includes("check constraint")) return "Algum campo está grande demais ou inválido." + code;
   if (m.includes("jwt") || e?.status === 401) return "Sua sessão expirou. Saia (⚙︎ Ajustes → Sair) e entre de novo." + code;
   return "Não foi possível salvar: " + (e?.message || "erro desconhecido") + code;

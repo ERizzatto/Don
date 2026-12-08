@@ -42,9 +42,15 @@ create index if not exists events_couple_date on public.events (couple_id, date)
 
 -- Atualizações para quem já rodou uma versão anterior deste arquivo
 alter table public.events add column if not exists color text;
--- paleta de cores dos compromissos (amarelo "mel" só para eventos juntos)
+-- paleta de cores dos compromissos: 10 fortes + 6 pastel ("mel", o dourado, só para eventos juntos)
 alter table public.events drop constraint if exists events_color_check;
-alter table public.events add constraint events_color_check check (color in ('vermelho','coral','laranja','lima','verde','menta','turquesa','celeste','azul','indigo','roxo','lilas','rosa','magenta','marrom','grafite','mel'));
+-- as cores da paleta antiga (até a v25) viram a nova mais parecida
+update public.events set color = case color
+    when 'coral' then 'vermelho' when 'lima' then 'verde' when 'turquesa' then 'ceu' when 'celeste' then 'ceu'
+    when 'indigo' then 'anil' when 'roxo' then 'violeta' when 'lilas' then 'lavanda' when 'magenta' then 'violeta'
+    when 'marrom' then 'pessego' when 'grafite' then 'cinza' end
+  where color in ('coral','lima','turquesa','celeste','indigo','roxo','lilas','magenta','marrom','grafite');
+alter table public.events add constraint events_color_check check (color in ('vermelho','laranja','amarelo','verde','azul','anil','violeta','cinza','preto','branco','rosa','pessego','baunilha','menta','ceu','lavanda','mel'));
 alter table public.events add column if not exists updated_by uuid references auth.users(id) on delete set null;
 
 -- compromissos que se repetem compartilham o mesmo series_id (para editar/apagar a série)
@@ -52,13 +58,14 @@ alter table public.events add column if not exists series_id uuid;
 create index if not exists events_series on public.events (series_id) where series_id is not null;
 
 -- regra de repetição da série (para poder alterá-la depois), ex.: {"mode":"weekly","wdays":[1,3],"end":"date","until":"2027-03-01"}
+-- ou dias escolhidos um a um: {"mode":"custom","unit":"dates","dates":["2026-12-15","2026-12-16","2026-12-17"]}
 alter table public.events add column if not exists repeat_rule jsonb;
 -- ✓ dos lembretes: quando foi marcado como feito (vazio = não feito)
 alter table public.events add column if not exists done_at timestamptz;
-do $$ begin
-  alter table public.events add constraint events_repeat_rule_size check (repeat_rule is null or pg_column_size(repeat_rule) < 600);
-exception when duplicate_object then null; end $$;
--- amarelo ("mel") é exclusivo dos eventos juntos
+-- cabe até ~200 dias escolhidos um a um
+alter table public.events drop constraint if exists events_repeat_rule_size;
+alter table public.events add constraint events_repeat_rule_size check (repeat_rule is null or pg_column_size(repeat_rule) < 4000);
+-- o dourado ("mel") é exclusivo dos eventos juntos
 do $$ begin
   alter table public.events add constraint events_mel_only_juntos
     check ((together and (color is null or color = 'mel')) or (not together and color is distinct from 'mel'));

@@ -22,17 +22,24 @@ const APP_URL = "https://erizzatto.github.io/Don/";
 // ===========================================
 
 // Ao mudar este arquivo, aumente a VERSAO: é assim que os iPhones sabem que há novidade.
-const VERSAO = 5;
+const VERSAO = 6;
 const CODIGO_URL = "https://raw.githubusercontent.com/ERizzatto/Don/main/widget/don-widget.js";
 const FIM = "// ==== fim do widget Don ====";
 
 const KC = "don.refresh_token";
+// cores dos compromissos (as mesmas do app): 10 fortes + 6 pastel; mel = juntos
 const COLORS = {
-  vermelho: "#D2433A", coral: "#EE6F5D", laranja: "#E8743B", lima: "#7BAA1E", verde: "#3E9B5A", menta: "#2EAF8A",
-  turquesa: "#1FA2A6", celeste: "#3BA6DE", azul: "#3B82C4", indigo: "#5563C9", roxo: "#8B6CC9", lilas: "#B07CD8",
-  rosa: "#E0607E", magenta: "#C4478F", marrom: "#8A6A4F", grafite: "#5F6670", mel: "#E39A1E",
+  vermelho: "#E03131", laranja: "#F76707", amarelo: "#F5C400", verde: "#2F9E44", azul: "#1C7ED6", anil: "#4338CA",
+  violeta: "#9333EA", cinza: "#868E96", preto: "#1F2328", branco: "#FFFFFF",
+  rosa: "#F7A1C4", pessego: "#FFC09F", baunilha: "#FFE69A", menta: "#9EE6C9", ceu: "#A5D8FF", lavanda: "#D0BFFF",
+  mel: "#E39A1E",
 };
+// cores da paleta antiga (até a v25 do app) → a nova mais parecida
+const OLD_COLOR = { coral: "vermelho", lima: "verde", turquesa: "ceu", celeste: "ceu", indigo: "anil", roxo: "violeta", lilas: "lavanda", magenta: "violeta", marrom: "pessego", grafite: "cinza" };
+const PALE = new Set(["branco", "rosa", "pessego", "baunilha", "menta", "ceu", "lavanda"].map((k) => COLORS[k]));
 const SLOT = { a: "azul", b: "rosa" };
+// cor de cada pessoa no bloco da data (azul = quem criou, rosa = quem entrou), como no app
+const PERSON = { a: "#3B82C4", b: "#E0607E" };
 const TLABEL = { m: "Manhã", t: "Tarde", n: "Noite" };
 const TURNO_END = { m: 720, t: 1080, n: 1440 };
 const TURNO_START = { m: 360, t: 720, n: 1080 };
@@ -145,9 +152,9 @@ async function load(s) {
   if (view.startsWith("ju")) { list = events.filter((x) => x.together); title = "Juntos"; accent = COLORS.mel; }
   else if (view.startsWith("o") || view.startsWith("del") || view === "mo" || view === "mô") {
     list = events.filter((x) => x.together || (other && x.owner_id === other.user_id));
-    title = other ? (other.nickname || "Outra pessoa") : "Outra pessoa"; accent = COLORS[SLOT[other ? other.color : "b"]];
-  } else { list = events.filter((x) => x.together || x.owner_id === me); title = "Meus"; accent = COLORS[SLOT[mine.color]]; }
-  const colorOf = (x) => COLORS[x.color] || (x.together ? COLORS.mel : COLORS[SLOT[(members.find((p) => p.user_id === x.owner_id) || {}).color || "a"]]);
+    title = other ? (other.nickname || "Outra pessoa") : "Outra pessoa"; accent = PERSON[other ? other.color : "b"] || PERSON.b;
+  } else { list = events.filter((x) => x.together || x.owner_id === me); title = "Meus"; accent = PERSON[mine.color] || PERSON.a; }
+  const colorOf = (x) => COLORS[OLD_COLOR[x.color] || x.color] || (x.together ? COLORS.mel : COLORS[SLOT[(members.find((p) => p.user_id === x.owner_id) || {}).color || "a"]]);
 
   list.sort((a, b) => a.date.localeCompare(b.date) || startKey(a) - startKey(b));
   const todayS = ymd(now), nowMin = now.getHours() * 60 + now.getMinutes();
@@ -215,21 +222,36 @@ function avatar(stack, icon, size) {
   i.borderColor = SOFT_WHITE;
   return true;
 }
+// texto escuro sobre cores claras (amarelo, pastéis, branco) e branco sobre as escuras
+function onColor(hex) {
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const [r, g, b] = hex.match(/\w\w/g).map((x) => lin(parseInt(x, 16)));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.25 ? new Color("#1F2328") : WHITE;
+}
 function eventCard(stack, x, data, small) {
-  const c = data.colorOf(x);
+  const c = data.colorOf(x), pale = PALE.has(c), black = c === COLORS.preto;
   const card = stack.addStack(); card.layoutHorizontally(); card.centerAlignContent();
-  card.backgroundColor = Color.dynamic(new Color(c, 0.14), new Color(c, 0.28));
+  // cores claras: fundo mais forte no tema claro; branco ganha borda cinza (e o preto, no escuro)
+  card.backgroundColor = c === COLORS.branco ? Color.dynamic(new Color("#F4F5F7"), new Color(c, 0.22))
+    : pale ? Color.dynamic(new Color(c, 0.55), new Color(c, 0.26)) : Color.dynamic(new Color(c, 0.14), new Color(c, 0.28));
+  if (c === COLORS.branco || black) {
+    card.borderWidth = 1;
+    card.borderColor = black ? Color.dynamic(new Color(c, 0.2), new Color("#8D939C", 0.7)) : Color.dynamic(new Color("#C3C8CF"), new Color(c, 0.35));
+  }
   card.cornerRadius = small ? 9 : 10;
   card.setPadding(small ? 3 : 4, 8, small ? 3 : 4, 6);
   const col = card.addStack(); col.layoutVertically();
   text(col, (isReminder(x) ? "🔔 " : "") + x.title, small ? 12 : 13, "semibold", INK);
   const sub = col.addStack(); sub.layoutHorizontally(); sub.centerAlignContent();
   if (data.nowOn(x)) {
-    const b = sub.addStack(); b.backgroundColor = new Color(c); b.cornerRadius = 4; b.setPadding(1, 4, 1, 4);
-    text(b, "agora", 9, "bold", WHITE);
+    const b = sub.addStack(); b.backgroundColor = black ? Color.dynamic(new Color(c), new Color("#8D939C")) : new Color(c); b.cornerRadius = 4; b.setPadding(1, 4, 1, 4);
+    if (c === COLORS.branco) { b.borderWidth = 1; b.borderColor = new Color("#C3C8CF"); }
+    text(b, "agora", 9, "bold", onColor(c));
     sub.addSpacer(4);
   }
-  text(sub, "●", small ? 8 : 9, "bold", new Color(c));
+  // a bolinha das cores claras fica mais escura no tema claro (senão some no cartão)
+  const dot = pale ? Color.dynamic(new Color(mix(c, "#000000", 0.3)), new Color(c)) : black ? Color.dynamic(new Color(c), new Color("#8D939C")) : new Color(c);
+  text(sub, "●", small ? 8 : 9, "bold", dot);
   sub.addSpacer(3);
   text(sub, when(x), small ? 10 : 11, "medium", MUTED);
   card.addSpacer();

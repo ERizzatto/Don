@@ -141,6 +141,10 @@
       </select></label>
     </div>
     <div class="repbox" id="f-repbox" hidden>
+      <div class="seg seg-sm cmode" id="f-cmode" role="radiogroup" aria-label="Como repetir" hidden>
+        <button type="button" data-m="every" aria-pressed="true">A cada…</button>
+        <button type="button" data-m="dates" aria-pressed="false">Escolher os dias</button>
+      </div>
       <div class="f" id="f-custombox" hidden>Repetir a cada
         <div class="every">
           <input id="f-every" type="number" inputmode="numeric" min="1" max="99" value="1" aria-label="Quantidade">
@@ -150,6 +154,16 @@
             <option value="month">mês</option>
             <option value="year">ano</option>
           </select>
+        </div>
+      </div>
+      <div class="f" id="f-datesbox" hidden>Toque nos dias em que vai acontecer
+        <div class="mcal">
+          <div class="mcal-head">
+            <button type="button" id="f-mprev" aria-label="Mês anterior">‹</button>
+            <b id="f-mtitle" aria-live="polite"></b>
+            <button type="button" id="f-mnext" aria-label="Próximo mês">›</button>
+          </div>
+          <div class="mcal-grid" id="f-mgrid" role="group" aria-label="Dias escolhidos"></div>
         </div>
       </div>
       <label class="f" id="f-monthbybox" hidden>Em que dia do mês<select id="f-monthby"></select></label>
@@ -164,7 +178,7 @@
           <button type="button" data-d="6" aria-label="Sábado">S</button>
         </div>
       </div>
-      <div class="row">
+      <div class="row" id="f-endrow">
         <label class="f">Termina<select id="f-endmode">
           <option value="date">Numa data</option>
           <option value="count">Após X vezes</option>
