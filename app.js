@@ -6,8 +6,10 @@ const TLABEL = { m: "Manhã", t: "Tarde", n: "Noite" };
 // 10 cores fortes e 6 tons pastel; o "mel" (dourado) é exclusivo dos eventos juntos, por isso não aparece aqui
 const COLORS = [["vermelho","Vermelho"],["laranja","Laranja"],["amarelo","Amarelo"],["verde","Verde"],["azul","Azul"],["anil","Anil"],["violeta","Violeta"],["cinza","Cinza"],
   ["preto","Preto"],["branco","Branco"],["rosa","Rosa"],["pessego","Pêssego"],["baunilha","Baunilha"],["menta","Menta"],["ceu","Céu"],["lavanda","Lavanda"]];
-// cores claras: no tema claro o fundo delas fica mais forte, para não sumir no branco
+// cores claras (ganham borda nas bolinhas); nelas, e no amarelo e no mel, o texto por cima é escuro
 const PALE = new Set(["branco", "rosa", "pessego", "baunilha", "menta", "ceu", "lavanda"]);
+const DARK_TEXT = new Set([...PALE, "amarelo", "mel"]);
+const onColor = (k) => (DARK_TEXT.has(k) ? "#1F2328" : "#FFFFFF");
 // cores da paleta antiga (até a v25) → a nova mais parecida (o schema.sql também converte no banco)
 const OLD_COLOR = { coral: "vermelho", lima: "verde", turquesa: "ceu", celeste: "ceu", indigo: "anil", roxo: "violeta", lilas: "lavanda", magenta: "violeta", marrom: "pessego", grafite: "cinza" };
 const SLOT_COLOR = { a: "azul", b: "rosa" };
@@ -50,7 +52,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v26";
+const APP_VERSION = "v27";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -226,9 +228,10 @@ const slotOf = (uid) => S.members.find((m) => m.user_id === uid)?.color || "a";
 const defaultColor = (together, owner) => together ? "mel" : SLOT_COLOR[slotOf(owner)];
 const colorKey = (e) => (e.color && (OLD_COLOR[e.color] || e.color)) || defaultColor(e.together, e.owner);
 const cssColor = (key) => `var(--c-${key})`;
-// pinta um elemento com a cor do compromisso: --c (a cor) e --e (o contorno: o branco ganha borda cinza no tema claro e o preto no escuro)
+// pinta um elemento com a cor do compromisso: --c (a cor), --o (o texto por cima) e --e (o contorno: o branco ganha borda cinza no tema claro e o preto no escuro)
 function tint(node, key) {
   node.style.setProperty("--c", cssColor(key));
+  node.style.setProperty("--o", onColor(key));
   node.style.setProperty("--e", `var(--e-${key}, var(--c-${key}))`);
   node.classList.toggle("pale", PALE.has(key));
   return node;
@@ -994,14 +997,6 @@ $("f-start").addEventListener("change", autoTurno);
 $("f-end").addEventListener("change", autoTurno);
 
 let fColor = "azul", colorTouched = false;
-// ✓ escuro nas cores claras e branco nas escuras (lê a cor do tema atual)
-function onColor(k) {
-  const m = /^#([0-9a-f]{6})$/i.exec(getComputedStyle(document.documentElement).getPropertyValue("--c-" + k).trim());
-  if (!m) return "#FFFFFF";
-  const n = parseInt(m[1], 16), lin = (c) => { c /= 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; };
-  const lum = 0.2126 * lin(n >> 16) + 0.7152 * lin((n >> 8) & 255) + 0.0722 * lin(n & 255);
-  return lum > 0.25 ? "#1F2328" : "#FFFFFF";
-}
 function syncFinBox() { $("f-finbox").hidden = fKind === "lb" || $("f-j").checked || (!!S.editing && S.editing.owner !== S.me); }
 function renderColors() {
   // evento juntos é sempre mel (dourado): sem escolha de cor
