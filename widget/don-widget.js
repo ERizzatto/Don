@@ -22,7 +22,7 @@ const APP_URL = "https://erizzatto.github.io/Don/";
 // ===========================================
 
 // Ao mudar este arquivo, aumente a VERSAO: é assim que os iPhones sabem que há novidade.
-const VERSAO = 7;
+const VERSAO = 8;
 const CODIGO_URL = "https://raw.githubusercontent.com/ERizzatto/Don/main/widget/don-widget.js";
 const FIM = "// ==== fim do widget Don ====";
 
@@ -222,31 +222,38 @@ function avatar(stack, icon, size) {
   i.borderColor = SOFT_WHITE;
   return true;
 }
-// texto escuro sobre as cores claras (amarelo, pastéis, branco, mel) e branco sobre as fortes, como no app
-const DARK_TEXT = new Set([...PALE, COLORS.amarelo, COLORS.mel]);
-const INK_ON = new Color("#1F2328");
-// cada compromisso num cartão com a cor cheia (forte e viva), texto que contrasta
+// texto escuro sobre cores claras (amarelo, pastéis, branco) e branco sobre as escuras
+function onColor(hex) {
+  const lin = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+  const [r, g, b] = hex.match(/\w\w/g).map((x) => lin(parseInt(x, 16)));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.25 ? new Color("#1F2328") : WHITE;
+}
 function eventCard(stack, x, data, small) {
-  const c = data.colorOf(x), black = c === COLORS.preto, white = c === COLORS.branco;
-  const on = DARK_TEXT.has(c) ? INK_ON : WHITE;
+  const c = data.colorOf(x), pale = PALE.has(c), black = c === COLORS.preto;
   const card = stack.addStack(); card.layoutHorizontally(); card.centerAlignContent();
-  card.backgroundColor = new Color(c);
-  // o branco ganha borda no fundo claro e o preto no escuro (senão somem)
-  if (white || black) {
+  // cores claras: fundo mais forte no tema claro; branco ganha borda cinza (e o preto, no escuro)
+  card.backgroundColor = c === COLORS.branco ? Color.dynamic(new Color("#F4F5F7"), new Color(c, 0.22))
+    : pale ? Color.dynamic(new Color(c, 0.55), new Color(c, 0.26)) : Color.dynamic(new Color(c, 0.14), new Color(c, 0.28));
+  if (c === COLORS.branco || black) {
     card.borderWidth = 1;
-    card.borderColor = white ? Color.dynamic(new Color("#C3C8CF"), new Color(c, 0)) : Color.dynamic(new Color(c, 0), new Color("#8D939C"));
+    card.borderColor = black ? Color.dynamic(new Color(c, 0.2), new Color("#8D939C", 0.7)) : Color.dynamic(new Color("#C3C8CF"), new Color(c, 0.35));
   }
   card.cornerRadius = small ? 9 : 10;
   card.setPadding(small ? 3 : 4, 8, small ? 3 : 4, 6);
   const col = card.addStack(); col.layoutVertically();
-  text(col, (isReminder(x) ? "🔔 " : "") + x.title, small ? 12 : 13, "semibold", on);
+  text(col, (isReminder(x) ? "🔔 " : "") + x.title, small ? 12 : 13, "semibold", INK);
   const sub = col.addStack(); sub.layoutHorizontally(); sub.centerAlignContent();
   if (data.nowOn(x)) {
-    const b = sub.addStack(); b.backgroundColor = on; b.cornerRadius = 4; b.setPadding(1, 4, 1, 4);
-    text(b, "agora", 9, "bold", new Color(c));
+    const b = sub.addStack(); b.backgroundColor = black ? Color.dynamic(new Color(c), new Color("#8D939C")) : new Color(c); b.cornerRadius = 4; b.setPadding(1, 4, 1, 4);
+    if (c === COLORS.branco) { b.borderWidth = 1; b.borderColor = new Color("#C3C8CF"); }
+    text(b, "agora", 9, "bold", onColor(c));
     sub.addSpacer(4);
   }
-  text(sub, when(x), small ? 10 : 11, "medium", DARK_TEXT.has(c) ? new Color("#1F2328", 0.75) : SOFT_WHITE);
+  // a bolinha das cores claras fica mais escura no tema claro (senão some no cartão)
+  const dot = pale ? Color.dynamic(new Color(mix(c, "#000000", 0.3)), new Color(c)) : black ? Color.dynamic(new Color(c), new Color("#8D939C")) : new Color(c);
+  text(sub, "●", small ? 8 : 9, "bold", dot);
+  sub.addSpacer(3);
+  text(sub, when(x), small ? 10 : 11, "medium", MUTED);
   card.addSpacer();
 }
 function emptyCard(stack, msg) {
