@@ -287,6 +287,9 @@ input[type="date"],input[type="time"]{-webkit-appearance:none;appearance:none;mi
 .places{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:-4px}
 .places button{border:1px solid var(--line);background:var(--surface);border-radius:999px;padding:6px 12px;font-size:.85rem;color:var(--ink);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .places button[aria-pressed="true"]{background:var(--ink);color:var(--surface);border-color:var(--ink)}
+.places button.rm{border-color:var(--danger);color:var(--danger)}
+.places button.rm::after{content:"  ✕";font-weight:700}
+.places button.pl-edit{border:0;background:none;color:var(--muted);text-decoration:underline;padding:6px 4px}
 /* aba Valores */
 .money{display:flex;flex-direction:column;gap:14px;max-width:720px;width:100%;margin:0 auto}
 .mcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}

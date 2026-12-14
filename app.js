@@ -25,6 +25,7 @@ const S = {
   members: [],   // {user_id, nickname, color}
   events: [],    // normalizados
   fin: {},       // valores dos MEUS plantões: event_id -> { amount, place, paid, payDate, payDay }
+  hiddenPlaces: new Set(), // locais que a pessoa tirou da lista de sugestões (em minúsculas)
   view: "mine",
   period: (() => { try { return localStorage.getItem("don.period") || "month"; } catch { return "month"; } })(),
   cursor: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -50,7 +51,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v29";
+const APP_VERSION = "v30";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -66,6 +67,7 @@ if ("serviceWorker" in navigator) {
 
 S.sb.auth.onAuthStateChange((_ev, session) => {
   S.token = session?.access_token || null; // usado pelo apagar de último instante (flushDeletes)
+  S.hiddenPlaces = hiddenOf(session?.user);
   const uid = session?.user?.id || null;
   if (uid === S.me) return;
   S.me = uid; S.email = session?.user?.email || "";
@@ -1039,17 +1041,52 @@ $("f-title").addEventListener("input", () => {
 });
 
 // Locais já usados: botões embaixo do campo "Local / clínica". Tocar preenche; tocar de novo limpa.
-let fPlaces = [];
+// "Editar" deixa tirar locais da lista (os compromissos antigos continuam com o local).
+// Os tirados ficam guardados na conta da pessoa (só ela vê; vale no celular e no computador)
+// e voltam sozinhos se ela usar o local de novo num compromisso.
+let fPlaces = [], fPlaceEdit = false;
+function hiddenOf(u) {
+  const l = u?.user_metadata?.hidden_places;
+  return new Set(Array.isArray(l) ? l.filter((x) => typeof x === "string") : []);
+}
+async function saveHidden(next) {
+  const prev = S.hiddenPlaces;
+  S.hiddenPlaces = next;
+  const { error } = await S.sb.auth.updateUser({ data: { hidden_places: [...next].slice(-100) } });
+  if (error) S.hiddenPlaces = prev;
+  return error;
+}
+function hidePlace(p, hide) {
+  const next = new Set(S.hiddenPlaces);
+  if (hide) next.add(p.toLowerCase()); else next.delete(p.toLowerCase());
+  saveHidden(next).then((err) => { if (err) { msg("f-err", dbError(err), true); renderPlaces(); } });
+  renderPlaces();
+}
 function renderPlaces() {
   const v = $("f-local").value.trim().toLowerCase();
-  const list = v && !fPlaces.some((p) => p.toLowerCase() === v) ? fPlaces.filter((p) => p.toLowerCase().includes(v)) : fPlaces;
-  $("f-placechips").replaceChildren(...list.slice(0, 12).map((p) => {
+  const all = fPlaces.filter((p) => !S.hiddenPlaces.has(p.toLowerCase()));
+  if (!all.length) fPlaceEdit = false;
+  const list = fPlaceEdit ? all : (v && !all.some((p) => p.toLowerCase() === v) ? all.filter((p) => p.toLowerCase().includes(v)) : all).slice(0, 12);
+  const btns = list.map((p) => {
     const b = document.createElement("button");
     b.type = "button"; b.textContent = p;
-    b.setAttribute("aria-pressed", String(p.toLowerCase() === v));
-    b.onclick = () => { $("f-local").value = p.toLowerCase() === $("f-local").value.trim().toLowerCase() ? "" : p; renderPlaces(); };
+    if (fPlaceEdit) {
+      b.className = "rm"; b.setAttribute("aria-label", "Tirar " + p + " da lista");
+      b.onclick = () => { hidePlace(p, true); showToast("Tirado da lista: " + p, "Desfazer", () => hidePlace(p, false)); };
+    } else {
+      b.setAttribute("aria-pressed", String(p.toLowerCase() === v));
+      b.onclick = () => { $("f-local").value = p.toLowerCase() === $("f-local").value.trim().toLowerCase() ? "" : p; renderPlaces(); };
+    }
     return b;
-  }));
+  });
+  if (list.length) {
+    const ed = document.createElement("button");
+    ed.type = "button"; ed.className = "pl-edit"; ed.id = "f-placeedit";
+    ed.textContent = fPlaceEdit ? "Pronto" : "Editar";
+    ed.onclick = () => { fPlaceEdit = !fPlaceEdit; renderPlaces(); };
+    btns.push(ed);
+  }
+  $("f-placechips").replaceChildren(...btns);
   $("f-placechips").hidden = !list.length;
 }
 $("f-local").addEventListener("input", renderPlaces);
@@ -1496,7 +1533,8 @@ function openForm(e, kind) {
     places.set(k, cur ? { ...cur, n: cur.n + 1 } : { name: pl, n: 1 });
   }
   fPlaces = [...places.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, "pt-BR")).map((x) => x.name);
-  $("f-places").replaceChildren(...fPlaces.map((pl) => { const o = document.createElement("option"); o.value = pl; return o; }));
+  $("f-places").replaceChildren(...fPlaces.filter((pl) => !S.hiddenPlaces.has(pl.toLowerCase())).map((pl) => { const o = document.createElement("option"); o.value = pl; return o; }));
+  fPlaceEdit = false;
   renderPlaces();
   setKind(fKind);
   updateRepUI();
@@ -1608,6 +1646,9 @@ $("form").addEventListener("submit", async (ev) => {
   }
   $("f-save").disabled = false;
   if (res.error) return msg("f-err", dbError(res.error), true);
+  // usou de novo um local tirado da lista (num compromisso novo ou trocando o local): ele volta para a lista
+  const pk = (fin?.place || "").toLowerCase();
+  if (pk && S.hiddenPlaces.has(pk) && (!keep || keep.place.toLowerCase() !== pk)) hidePlace(pk, false);
   S.sel = date;
   const d = parse(date); S.cursor = new Date(d.getFullYear(), d.getMonth(), 1);
   closeSheets();
