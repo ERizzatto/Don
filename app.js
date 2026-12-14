@@ -50,7 +50,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v28";
+const APP_VERSION = "v29";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -1033,9 +1033,26 @@ $("f-title").addEventListener("input", () => {
   if (prev && S.fin[prev.id] && !$("f-valor").value && !$("f-local").value) {
     $("f-valor").value = moneyInput(S.fin[prev.id].amount);
     $("f-local").value = S.fin[prev.id].place;
+    renderPlaces();
     if (S.fin[prev.id].payDay && fPay === "none") { $("f-payday").value = String(S.fin[prev.id].payDay); setPay("next"); }
   }
 });
+
+// Locais já usados: botões embaixo do campo "Local / clínica". Tocar preenche; tocar de novo limpa.
+let fPlaces = [];
+function renderPlaces() {
+  const v = $("f-local").value.trim().toLowerCase();
+  const list = v && !fPlaces.some((p) => p.toLowerCase() === v) ? fPlaces.filter((p) => p.toLowerCase().includes(v)) : fPlaces;
+  $("f-placechips").replaceChildren(...list.slice(0, 12).map((p) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = p;
+    b.setAttribute("aria-pressed", String(p.toLowerCase() === v));
+    b.onclick = () => { $("f-local").value = p.toLowerCase() === $("f-local").value.trim().toLowerCase() ? "" : p; renderPlaces(); };
+    return b;
+  }));
+  $("f-placechips").hidden = !list.length;
+}
+$("f-local").addEventListener("input", renderPlaces);
 
 /* ---------- conflitos de horário ---------- */
 const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
@@ -1471,9 +1488,16 @@ function openForm(e, kind) {
   $("f-paydate").value = (fv && fv.payDate) || "";
   $("f-payday").value = fv && fv.payDay ? String(fv.payDay) : "";
   setPay(fv && fv.payDay ? "next" : fv && fv.payDate ? "date" : "none");
+  // locais/clínicas já usados (os mais usados primeiro; "expermed" e "Expermed" contam como um só)
   const places = new Map();
-  for (const x of Object.values(S.fin)) if (x.place) places.set(x.place, (places.get(x.place) || 0) + 1);
-  $("f-places").replaceChildren(...[...places.entries()].sort((a, b) => b[1] - a[1]).map(([pl]) => { const o = document.createElement("option"); o.value = pl; return o; }));
+  for (const x of Object.values(S.fin)) {
+    const pl = (x.place || "").trim(); if (!pl) continue;
+    const k = pl.toLowerCase(), cur = places.get(k);
+    places.set(k, cur ? { ...cur, n: cur.n + 1 } : { name: pl, n: 1 });
+  }
+  fPlaces = [...places.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, "pt-BR")).map((x) => x.name);
+  $("f-places").replaceChildren(...fPlaces.map((pl) => { const o = document.createElement("option"); o.value = pl; return o; }));
+  renderPlaces();
   setKind(fKind);
   updateRepUI();
   payNote();
