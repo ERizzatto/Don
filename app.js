@@ -51,7 +51,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v32";
+const APP_VERSION = "v33";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -1121,7 +1121,7 @@ function renderPlaces() {
       b.onclick = () => { hidePlace(p, true); showToast("Tirado da lista: " + p, "Desfazer", () => hidePlace(p, false)); };
     } else {
       b.setAttribute("aria-pressed", String(p.toLowerCase() === v));
-      b.onclick = () => { $("f-local").value = p.toLowerCase() === $("f-local").value.trim().toLowerCase() ? "" : p; renderPlaces(); };
+      b.onclick = () => { $("f-local").value = p.toLowerCase() === $("f-local").value.trim().toLowerCase() ? "" : p; renderPlaces(); fillPayFromPlace(); };
     }
     return b;
   });
@@ -1135,7 +1135,24 @@ function renderPlaces() {
   $("f-placechips").replaceChildren(...btns);
   $("f-placechips").hidden = !list.length;
 }
-$("f-local").addEventListener("input", renderPlaces);
+$("f-local").addEventListener("input", () => { renderPlaces(); fillPayFromPlace(); });
+// local que já tem dia de pagamento (ex.: Expermed paga dia 10 do mês seguinte): escolher o local já preenche
+// o "Mês seguinte" com o mesmo dia da última vez (só se o pagamento ainda estiver em "Sem previsão")
+function placePayDay(pl) {
+  const k = pl.trim().toLowerCase();
+  if (!k) return null;
+  let best = null;
+  for (const e of S.events) {
+    const f = S.fin[e.id];
+    if (f && f.payDay && f.place.trim().toLowerCase() === k && (!best || e.date > best.date)) best = { date: e.date, day: f.payDay };
+  }
+  return best && best.day;
+}
+function fillPayFromPlace() {
+  if (fPay !== "none") return;
+  const d = placePayDay($("f-local").value);
+  if (d) { $("f-payday").value = String(d); setPay("next"); }
+}
 
 /* ---------- conflitos de horário ---------- */
 const toMin = (t) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
