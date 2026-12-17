@@ -51,7 +51,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v30";
+const APP_VERSION = "v31";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -349,20 +349,23 @@ function renderMoney() {
   const M = $("money"); M.replaceChildren();
   const y = S.cursor.getFullYear(), mo = S.cursor.getMonth();
   const prefix = `${y}-${pad(mo + 1)}`;
-  const items = S.events.filter((e) => e.owner === S.me && !e.together && S.fin[e.id] && e.date.startsWith(prefix))
+  // cada valor conta no mês em que o dinheiro cai (plantão de janeiro pago em fevereiro aparece em fevereiro);
+  // sem data de pagamento ("sem previsão"), fica no mês do plantão
+  const payMonth = (e) => (S.fin[e.id].payDate || e.date).slice(0, 7);
+  const items = S.events.filter((e) => e.owner === S.me && !e.together && S.fin[e.id] && payMonth(e) === prefix)
     .sort((a, b) => a.date.localeCompare(b.date) || sortEv(a, b));
   const sum = (l) => l.reduce((t, e) => t + S.fin[e.id].amount, 0);
   const total = sum(items), recebido = sum(items.filter((e) => S.fin[e.id].paid));
 
   const cards = el("div", "mcards");
-  for (const [lab, val, cls] of [["Total do mês", total, ""], ["Recebido", recebido, "ok"], ["A receber", total - recebido, "due"]]) {
+  for (const [lab, val, cls] of [["Cai no mês", total, ""], ["Recebido", recebido, "ok"], ["A receber", total - recebido, "due"]]) {
     const c = el("div", "mcard " + cls); c.append(el("span", "", lab), el("b", "", BRL.format(val))); cards.append(c);
   }
   M.append(cards);
 
   if (!items.length) {
     const e = el("div", "panel");
-    e.append(el("p", "empty", "Nenhum plantão com valor neste mês. Ao criar ou editar um compromisso, preencha “Valor” e “Local”."));
+    e.append(el("p", "empty", "Nenhum valor para cair neste mês. Ao criar ou editar um compromisso, preencha “Valor”, “Local” e o “Pagamento”."));
     M.append(e);
     renderDue(M);
     return;
@@ -394,13 +397,15 @@ function renderMoney() {
 
   // lista do mês, com "recebido" de um toque
   const ls = el("div", "panel");
-  ls.append(el("h3", "", "Plantões do mês"));
+  ls.append(el("h3", "", "Plantões que caem neste mês"));
   for (const e of items) {
     const f = S.fin[e.id];
     const row = el("div", "mrow" + (f.paid ? " paid" : ""));
     const d = parse(e.date);
     const left = el("div", "mdate");
-    left.append(el("b", "", String(d.getDate()).padStart(2, "0")), el("span", "", d.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "")));
+    // plantão de outro mês (ex.: de janeiro, pago em fevereiro): mostra o mês no lugar do dia da semana
+    const other = !e.date.startsWith(prefix);
+    left.append(el("b", "", String(d.getDate()).padStart(2, "0")), el("span", "", d.toLocaleDateString("pt-BR", other ? { month: "short" } : { weekday: "short" }).replace(".", "")));
     const mid = el("div", "mmid");
     const meta = el("div", "m", [f.place, e.start ? e.start + (e.end ? "–" + e.end : "") : (e.turnos.length === 3 ? "dia todo" : e.turnos.map((t) => TLABEL[t].toLowerCase()).join(" + "))].filter(Boolean).join(" · "));
     const pl = payLabel(f);
