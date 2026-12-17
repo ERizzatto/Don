@@ -385,6 +385,27 @@ input[type="date"],input[type="time"]{-webkit-appearance:none;appearance:none;mi
 .drow > b{font-variant-numeric:tabular-nums;white-space:nowrap}
 .drow.late .dl b,.drow.late > b{color:var(--danger)}
 .drow.none .dl b{color:var(--muted)}
+button.drow{width:100%;background:none;border:0;border-top:1px solid var(--line);text-align:left;color:var(--ink);font:inherit;cursor:pointer}
+button.drow:first-of-type{border-top:0}
+/* Valores: um pagamento por linha (dia + local); toque abre os plantões */
+.pgroup{background:var(--sunk);border-radius:10px}
+.pgroup > .mrow{background:none}
+.pgroup > summary{list-style:none;cursor:pointer}
+.pgroup > summary::-webkit-details-marker{display:none}
+.pgroup .more{font-size:.78rem;color:var(--accent);font-weight:600;margin-top:2px}
+.pgroup .more::after{content:"ver os plantões ▾"}
+.pgroup[open] .more::after{content:"esconder ▴"}
+.pgroup.paid .mright b{color:var(--muted)}
+.pgroup.late .mdate b{color:var(--danger)}
+.pitems{display:flex;flex-direction:column;margin:0 10px;padding-bottom:4px;border-top:1px solid var(--line)}
+.pitem{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 0 9px 50px;border-top:1px solid var(--line);font-size:.88rem}
+.pitem:first-child{border-top:0}
+.pitem .pt{min-width:0;display:flex;flex-direction:column}
+.pitem .pt b{font-variant-numeric:tabular-nums;font-weight:600}
+.pitem .pt span{color:var(--muted);font-size:.8rem;overflow-wrap:anywhere}
+.pitem.paid .mright b{color:var(--muted)}
+.panel.late h3{color:var(--danger)}
+.mrow.tap{cursor:pointer}
 
 /* v25: ✓ nos lembretes */
 .evline{display:flex;align-items:center;gap:2px;border-radius:8px;background:var(--sunk)}

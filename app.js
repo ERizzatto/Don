@@ -51,7 +51,7 @@ S.sb = window.supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
 });
 
-const APP_VERSION = "v31";
+const APP_VERSION = "v32";
 // Atualização automática: ao abrir/voltar ao app, procura versão nova; quando ela assume, recarrega uma vez.
 if ("serviceWorker" in navigator) {
   navigator.serviceWorker.register("sw.js", { updateViaCache: "none" }).then((reg) => {
@@ -309,122 +309,163 @@ async function saveFinance(rows, f, editedId, paidById = {}) {
   }));
   return await S.sb.from("event_finance").upsert(out, { onConflict: "event_id" });
 }
-// situação do pagamento de um plantão ainda não recebido
-function payLabel(f) {
-  if (f.paid) return null;
-  if (!f.payDate) return { text: "sem previsão", late: false };
-  const late = f.payDate < ymd(new Date());
-  return { text: (late ? "atrasado · era " : "cai ") + shortDate(f.payDate), late };
+/* ---------- aba Valores: o que entra de dinheiro em cada mês ---------- */
+// Cada mês mostra o que cai nele, dia a dia (o plantão de janeiro pago em fevereiro aparece em fevereiro).
+// Plantões no mesmo dia de pagamento e no mesmo local viram uma linha só (é um pagamento só).
+const monthName = (key) => parse(key + "-01").toLocaleDateString("pt-BR", { month: "long" });
+const dmShort = (s) => s.slice(8, 10) + "/" + s.slice(5, 7);
+const sumFin = (l) => l.reduce((t, e) => t + S.fin[e.id].amount, 0);
+const isPaid = (e) => S.fin[e.id].paid;
+const openPG = new Set(); // grupos abertos (continuam abertos ao marcar recebido)
+function myMoney() { return S.events.filter((e) => e.owner === S.me && !e.together && S.fin[e.id]); }
+function payGroups(list) {
+  const m = new Map();
+  for (const e of list) {
+    const f = S.fin[e.id], k = (f.payDate || "") + "|" + f.place.toLowerCase();
+    const g = m.get(k) || { key: k, date: f.payDate || "", place: f.place, items: [] };
+    g.items.push(e); m.set(k, g);
+  }
+  for (const g of m.values()) g.items.sort((a, b) => a.date.localeCompare(b.date) || sortEv(a, b));
+  return [...m.values()].sort((a, b) => a.date.localeCompare(b.date) || a.place.localeCompare(b.place, "pt-BR"));
 }
-// quanto falta receber, agrupado pelo mês em que o dinheiro cai (de todos os meses)
-function renderDue(M) {
-  const todayS = ymd(new Date());
-  const due = S.events.filter((e) => e.owner === S.me && !e.together && S.fin[e.id] && !S.fin[e.id].paid && S.fin[e.id].amount > 0);
-  if (!due.length) return;
-  const groups = new Map();
-  for (const e of due) {
-    const f = S.fin[e.id];
-    let key, label, cls = "";
-    if (!f.payDate) { key = "~"; label = "Sem previsão"; cls = "none"; }
-    else if (f.payDate < todayS) { key = "!"; label = "Atrasado"; cls = "late"; }
-    else { key = f.payDate.slice(0, 7); label = cap(parse(key + "-01").toLocaleDateString("pt-BR", { month: "long", year: "numeric" })); }
-    const g = groups.get(key) || { key, label, cls, n: 0, total: 0, places: new Set() };
-    g.n++; g.total += f.amount; if (f.place) g.places.add(f.place);
-    groups.set(key, g);
+async function setPaid(items, nv) {
+  const ids = items.filter((e) => S.fin[e.id].paid !== nv).map((e) => e.id);
+  if (!ids.length) return;
+  for (const id of ids) S.fin[id].paid = nv;
+  renderMoney();
+  const { error } = await S.sb.from("event_finance").update({ paid: nv }).in("event_id", ids);
+  if (error) { for (const id of ids) S.fin[id].paid = !nv; renderMoney(); showToast(dbError(error)); }
+}
+function paidBtn(items) {
+  const all = items.every(isPaid);
+  const b = el("button", "paidbtn", all ? "Recebido ✓" : "Marcar recebido"); b.type = "button";
+  b.setAttribute("aria-pressed", all);
+  b.onclick = (ev) => { ev.preventDefault(); ev.stopPropagation(); setPaid(items, !all); };
+  return b;
+}
+function dateBox(ds, prefix) {
+  const box = el("div", "mdate");
+  if (!ds) { box.append(el("b", "", "—")); return box; }
+  const d = parse(ds);
+  box.append(el("b", "", String(d.getDate()).padStart(2, "0")),
+    el("span", "", d.toLocaleDateString("pt-BR", ds.startsWith(prefix) ? { weekday: "short" } : { month: "short" }).replace(".", "")));
+  return box;
+}
+const turnoText = (e) => (e.start ? e.start + (e.end ? "–" + e.end : "") : e.turnos.length === 3 ? "dia todo" : e.turnos.map((t) => TLABEL[t].toLowerCase()).join(" + "));
+// uma linha por pagamento (dia + local); com mais de um plantão, toque para ver cada um
+function payGroupEl(g, prefix, today) {
+  const items = g.items, n = items.length, total = sumFin(items), got = sumFin(items.filter(isPaid));
+  const allPaid = items.every(isPaid), late = !allPaid && g.date && g.date < today;
+  const wrap = el(n > 1 ? "details" : "div", "pgroup" + (allPaid ? " paid" : "") + (late ? " late" : ""));
+  const row = el(n > 1 ? "summary" : "div", "mrow");
+  const mid = el("div", "mmid");
+  mid.append(el("div", "t", g.place || items[0].title));
+  const meta = el("div", "m", n === 1
+    ? [g.place ? items[0].title : "", "dia " + dmShort(items[0].date)].filter(Boolean).join(" · ")
+    : `${n} plantões · de ${dmShort(items[0].date)} a ${dmShort(items[n - 1].date)}`);
+  if (late) { meta.append(" · "); meta.append(el("span", "late", "atrasado")); }
+  else if (!allPaid && got > 0) meta.append(" · falta " + BRL.format(total - got));
+  mid.append(meta);
+  if (n > 1) mid.append(el("div", "more"));
+  const right = el("div", "mright");
+  right.append(el("b", "", BRL.format(total)), paidBtn(items));
+  row.append(dateBox(g.date, prefix), mid, right);
+  wrap.append(row);
+  if (n > 1) {
+    wrap.open = openPG.has(g.key);
+    wrap.addEventListener("toggle", () => { if (wrap.open) openPG.add(g.key); else openPG.delete(g.key); });
+    const list = el("div", "pitems");
+    for (const e of items) {
+      const it = el("div", "pitem" + (isPaid(e) ? " paid" : ""));
+      const t = el("div", "pt");
+      const wd = parse(e.date).toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");
+      t.append(el("b", "", dmShort(e.date) + " " + wd), el("span", "", [e.title, turnoText(e)].filter(Boolean).join(" · ")));
+      const r = el("div", "mright");
+      r.append(el("b", "", BRL.format(S.fin[e.id].amount)), paidBtn([e]));
+      it.append(t, r);
+      list.append(it);
+    }
+    wrap.append(list);
   }
-  const box = el("div", "panel");
-  box.append(el("h3", "", "Quando o dinheiro cai"), el("div", "sub", "Tudo o que falta receber, de todos os meses"));
-  // "!" (atrasado) vem antes dos meses e "~" (sem previsão) depois
-  for (const g of [...groups.values()].sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
-    const row = el("div", "drow" + (g.cls ? " " + g.cls : ""));
-    const l = el("div", "dl");
-    l.append(el("b", "", g.label), el("span", "", `${g.n} ${g.n === 1 ? "plantão" : "plantões"}` + (g.places.size ? " · " + [...g.places].join(", ") : "")));
-    row.append(l, el("b", "", BRL.format(g.total)));
-    box.append(row);
-  }
-  M.append(box);
+  return wrap;
 }
 
 function renderMoney() {
   const M = $("money"); M.replaceChildren();
   const y = S.cursor.getFullYear(), mo = S.cursor.getMonth();
-  const prefix = `${y}-${pad(mo + 1)}`;
-  // cada valor conta no mês em que o dinheiro cai (plantão de janeiro pago em fevereiro aparece em fevereiro);
-  // sem data de pagamento ("sem previsão"), fica no mês do plantão
-  const payMonth = (e) => (S.fin[e.id].payDate || e.date).slice(0, 7);
-  const items = S.events.filter((e) => e.owner === S.me && !e.together && S.fin[e.id] && payMonth(e) === prefix)
-    .sort((a, b) => a.date.localeCompare(b.date) || sortEv(a, b));
-  const sum = (l) => l.reduce((t, e) => t + S.fin[e.id].amount, 0);
-  const total = sum(items), recebido = sum(items.filter((e) => S.fin[e.id].paid));
+  const prefix = `${y}-${pad(mo + 1)}`, today = ymd(new Date()), mname = monthName(prefix);
+  const all = myMoney();
+  // entra no mês: tudo com pagamento previsto no mês + o que já foi recebido sem data (fica no mês do plantão)
+  const dated = all.filter((e) => S.fin[e.id].payDate.startsWith(prefix));
+  const undated = all.filter((e) => !S.fin[e.id].payDate && e.date.startsWith(prefix));
+  const inMonth = dated.concat(undated.filter(isPaid)), noDate = undated.filter((e) => !isPaid(e));
+  const total = sumFin(inMonth), got = sumFin(inMonth.filter(isPaid));
 
   const cards = el("div", "mcards");
-  for (const [lab, val, cls] of [["Cai no mês", total, ""], ["Recebido", recebido, "ok"], ["A receber", total - recebido, "due"]]) {
+  for (const [lab, val, cls] of [["Entra em " + mname, total, ""], ["Já recebido", got, "ok"], ["Falta receber", total - got, "due"]]) {
     const c = el("div", "mcard " + cls); c.append(el("span", "", lab), el("b", "", BRL.format(val))); cards.append(c);
   }
   M.append(cards);
 
-  if (!items.length) {
-    const e = el("div", "panel");
-    e.append(el("p", "empty", "Nenhum valor para cair neste mês. Ao criar ou editar um compromisso, preencha “Valor”, “Local” e o “Pagamento”."));
-    M.append(e);
-    renderDue(M);
-    return;
+  // atrasados (só no mês de hoje): pagamentos de meses anteriores que ainda não foram marcados como recebidos
+  if (prefix === today.slice(0, 7)) {
+    const late = all.filter((e) => !isPaid(e) && S.fin[e.id].payDate && S.fin[e.id].payDate < prefix + "-01");
+    if (late.length) {
+      const P = el("div", "panel late");
+      P.append(el("h3", "", "Atrasados · " + BRL.format(sumFin(late))),
+        el("div", "sub", "Era para ter caído antes de " + mname + ". Já recebeu? Marque aqui."));
+      for (const g of payGroups(late)) P.append(payGroupEl(g, prefix, today));
+      M.append(P);
+    }
   }
-  renderDue(M);
 
-  // por local
-  const by = new Map();
-  for (const e of items) {
-    const f = S.fin[e.id], k = f.place || "Sem local";
-    const g = by.get(k) || { n: 0, total: 0, due: 0 };
-    g.n++; g.total += f.amount; if (!f.paid) g.due += f.amount;
-    by.set(k, g);
-  }
-  const groups = [...by.entries()].sort((a, b) => b[1].total - a[1].total);
-  const max = Math.max(...groups.map(([, g]) => g.total)) || 1;
-  const pl = el("div", "panel");
-  pl.append(el("h3", "", "Por local"));
-  for (const [name, g] of groups) {
-    const row = el("div", "prow");
-    const top = el("div", "ptop");
-    top.append(el("span", "pname", name), el("b", "", BRL.format(g.total)));
-    const bar = el("div", "pbar"); const fill = el("i"); fill.style.width = Math.max(4, Math.round((g.total / max) * 100)) + "%"; bar.append(fill);
-    const sub = el("div", "psub", `${g.n} ${g.n === 1 ? "plantão" : "plantões"}` + (g.due ? ` · a receber ${BRL.format(g.due)}` : " · tudo recebido ✓"));
-    row.append(top, bar, sub);
-    pl.append(row);
-  }
-  M.append(pl);
+  const P = el("div", "panel");
+  P.append(el("h3", "", "O que entra em " + mname), el("div", "sub", "Por dia do pagamento. Toque para ver os plantões."));
+  const groups = payGroups(inMonth);
+  if (!groups.length) P.append(el("p", "empty", "Nada previsto para entrar em " + mname + ". Ao criar um plantão, preencha o Valor e escolha quando o pagamento cai."));
+  for (const g of groups) P.append(payGroupEl(g, prefix, today));
+  M.append(P);
 
-  // lista do mês, com "recebido" de um toque
-  const ls = el("div", "panel");
-  ls.append(el("h3", "", "Plantões que caem neste mês"));
-  for (const e of items) {
+  // plantões do mês sem data de pagamento: não entram na conta até ter uma data
+  if (noDate.length) {
+    const N = el("div", "panel");
+    N.append(el("h3", "", "Sem data de pagamento · " + BRL.format(sumFin(noDate))),
+      el("div", "sub", "Plantões de " + mname + " que ainda não sabem quando caem. Toque para escolher."));
+    for (const e of noDate.sort((a, b) => a.date.localeCompare(b.date) || sortEv(a, b))) {
+      const row = el("div", "mrow tap");
+      const mid = el("div", "mmid");
+      mid.append(el("div", "t", e.title), el("div", "m", [S.fin[e.id].place, turnoText(e)].filter(Boolean).join(" · ")));
+      const right = el("div", "mright");
+      right.append(el("b", "", BRL.format(S.fin[e.id].amount)), paidBtn([e]));
+      row.append(dateBox(e.date, prefix), mid, right);
+      row.onclick = () => openForm(e);
+      N.append(row);
+    }
+    M.append(N);
+  }
+
+  // próximos meses: quanto ainda vai entrar em cada um (toque para ir até o mês)
+  const ahead = new Map();
+  for (const e of all) {
     const f = S.fin[e.id];
-    const row = el("div", "mrow" + (f.paid ? " paid" : ""));
-    const d = parse(e.date);
-    const left = el("div", "mdate");
-    // plantão de outro mês (ex.: de janeiro, pago em fevereiro): mostra o mês no lugar do dia da semana
-    const other = !e.date.startsWith(prefix);
-    left.append(el("b", "", String(d.getDate()).padStart(2, "0")), el("span", "", d.toLocaleDateString("pt-BR", other ? { month: "short" } : { weekday: "short" }).replace(".", "")));
-    const mid = el("div", "mmid");
-    const meta = el("div", "m", [f.place, e.start ? e.start + (e.end ? "–" + e.end : "") : (e.turnos.length === 3 ? "dia todo" : e.turnos.map((t) => TLABEL[t].toLowerCase()).join(" + "))].filter(Boolean).join(" · "));
-    const pl = payLabel(f);
-    if (pl) { if (meta.textContent) meta.append(" · "); meta.append(el("span", pl.late ? "late" : "", pl.text)); }
-    mid.append(el("div", "t", e.title), meta);
-    const right = el("div", "mright");
-    right.append(el("b", "", BRL.format(f.amount)));
-    const tg = el("button", "paidbtn", f.paid ? "Recebido ✓" : "Marcar recebido"); tg.type = "button";
-    tg.setAttribute("aria-pressed", f.paid);
-    tg.onclick = async () => {
-      const nv = !f.paid; f.paid = nv; renderMoney();
-      const { error } = await S.sb.from("event_finance").update({ paid: nv }).eq("event_id", e.id);
-      if (error) { f.paid = !nv; renderMoney(); showToast(dbError(error)); }
-    };
-    right.append(tg);
-    row.append(left, mid, right);
-    ls.append(row);
+    if (f.paid || !f.payDate || f.payDate.slice(0, 7) <= prefix) continue;
+    const k = f.payDate.slice(0, 7), g = ahead.get(k) || { n: 0, total: 0 };
+    g.n++; g.total += f.amount; ahead.set(k, g);
   }
-  M.append(ls);
+  if (ahead.size) {
+    const A = el("div", "panel");
+    A.append(el("h3", "", "Próximos meses"));
+    for (const [k, g] of [...ahead.entries()].sort((a, b) => a[0].localeCompare(b[0])).slice(0, 6)) {
+      const row = el("button", "drow");
+      row.type = "button";
+      const l = el("div", "dl");
+      l.append(el("b", "", cap(parse(k + "-01").toLocaleDateString("pt-BR", { month: "long", year: "numeric" }))), el("span", "", `${g.n} ${g.n === 1 ? "plantão" : "plantões"} · ver o mês ›`));
+      row.append(l, el("b", "", BRL.format(g.total)));
+      row.onclick = () => { const [yy, mm] = k.split("-").map(Number); S.cursor = new Date(yy, mm - 1, 1); S.sel = ymd(S.cursor); render(); window.scrollTo(0, 0); };
+      A.append(row);
+    }
+    M.append(A);
+  }
 }
 
 /* ================= desenho ================= */
